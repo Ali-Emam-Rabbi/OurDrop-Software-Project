@@ -26,9 +26,9 @@
 
 ## ✦ What is OurDrop?
 
-We built OurDrop because moving files between our own devices always felt harder than it should be. Cables, chat apps that shrink your photos, cloud uploads for a file that only needs to travel across the room. OurDrop skips all of that.
+OurDrop is a simple way to move files between your own devices. Send from **PC to phone**, from **phone to PC**, or straight from **PC to PC**, all over your local Wi-Fi or hotspot. No cables, no chat apps shrinking your photos, no cloud upload for a file that only needs to travel across the room.
 
-Put your PCs and phones on the same Wi-Fi, scan a QR code once, and drag and drop. Photos, videos, PDFs, ZIPs, APKs, whatever you have, in **both directions**, with live progress, speed and size on screen. You can connect **several phones and PCs at the same time** and choose exactly who gets each file: one device, a few of them, or everybody at once. Your phone keeps receiving in the background even with the app closed, and both apps can update themselves from inside.
+Just connect once, by QR code or a short 6-digit code, and drag and drop. Photos, videos, PDFs, ZIPs, APKs, whatever you have, with live progress, speed and size on screen. New in v64, you can connect **several phones and PCs at the same time** and choose exactly who gets each file: one device, a few of them, or everybody at once. There is a classroom mode for sending to a whole class of student PCs in one go, and clipboard sync, so text you copy on one device is ready to paste on another. Your phone keeps receiving in the background even with the app closed, and both apps can update themselves from inside.
 
 No accounts, and nothing gets uploaded to anyone's server. Your files stay on your own network, start to finish.
 
