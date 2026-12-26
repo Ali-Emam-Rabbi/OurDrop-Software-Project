@@ -277,10 +277,12 @@ async function boot() {
   ensureStartMenuShortcut();
 
   const s0 = loadSettings(baseDir);
-  // v53: autostart defaults to ON for fresh installs; an existing
-  // stored preference is respected and never overridden.
+  // v64 (Ali): "Start with Windows" defaults OFF for fresh
+  // installs — whoever wants it turns it on in Settings. An
+  // existing stored preference is respected and never overridden.
+  // Tray/background running (minimize_to_tray) stays default ON.
   if (s0.start_with_windows === undefined) {
-    s0.start_with_windows = true;
+    s0.start_with_windows = false;
     saveSettings(baseDir, s0);
   }
   applyAutostart(s0.start_with_windows === true);

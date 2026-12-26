@@ -348,3 +348,29 @@ extra warning.
 - `OurDrop-Setup-v64.exe` — Windows installer
 - `OurDrop-PC-v64.zip` — portable PC build
 - `V64-NOTES.md` — this file
+
+## Post-release fix (2026-12-27, Ali's device screenshot)
+
+- **Duplicate picker entry fixed:** one connected phone appeared
+  twice in "Send to..." ("Android device" + "OPPO CPH1937", same
+  IP). Cause: DownloadManager downloads are headerless, creating a
+  generic IP-only peer, while the native service sends `x-od-id`,
+  creating the real id-keyed peer; the two never merged. Server
+  `notePeer()` now folds the id-less generic entry away once the
+  id-keyed peer is present, headerless requests refresh the
+  id-keyed peer, and the picker dedupes same ip+kind preferring
+  the real name. Two real devices at one IP (both with ids) stay
+  separate.
+- **"Start with Windows" now defaults OFF** for fresh installs
+  (Ali's instruction); turn it on in Settings if wanted. Existing
+  stored preferences are respected. Tray/background running
+  (minimize to tray) stays default ON as before.
+- **Device Name in Settings is now read-only** (Ali's
+  instruction); only "Your Display Name" can be changed.
+  Same version 64 / versionCode 64 — no v65.
+- **New rotating taglines** under "Share Files" for v64
+  (PC ⇄ PC, multi-device, classroom, clipboard sync);
+  existing lines and animation unchanged.
+- Tests: new `tests/dup-peer-fix.mjs` 10/10; full suite 259/259.
+- Not yet published: GitHub release / Drive still carry the
+  previous build until Ali says to replace.

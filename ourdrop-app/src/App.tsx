@@ -9,7 +9,7 @@ import {
   OutboxUpload, connectWs, fetchApprovals, postSharedName,
   approveIp, setRequireApproval, cancelRxDownload,
   NearbyInfo, Delivery, fetchNearby, connectByCode, discoverPcs, refreshCode,
-  setClassroom, setClipboardAll, approveAll, setServerDeviceName, sendToPc,
+  setClassroom, setClipboardAll, approveAll, sendToPc,
   deviceName, setDeviceName,
 } from "./api";
 
@@ -262,7 +262,19 @@ export default function App() {
     // the linked entry wins (it carries the real port/labels).
     .filter((p) => (p.state === "active" || (p.state == null && p.ago <= 45)) && p.approved !== false)
     .filter((p) => !linkedTargets.some((t) => t.ip === p.ip && t.kind === (p.kind || "phone")))
-    .map((p) => ({ id: p.id || p.ip, name: p.name || "Android device", kind: p.kind || "phone", ip: p.ip, port: 8765, receiveOnly: !!p.receiveOnly, classroom: !!p.classroom }));
+    .map((p) => ({ id: p.id || p.ip, name: p.name || "Android device", kind: p.kind || "phone", ip: p.ip, port: 8765, receiveOnly: !!p.receiveOnly, classroom: !!p.classroom }))
+    // v64 dup-fix (belt & braces with the server merge): one
+    // physical device can briefly appear as a generic IP entry
+    // plus its real id entry — same ip+kind shows once, the real
+    // name/id wins. Two id-carrying devices at one IP stay apart.
+    .filter((t, i, all) => {
+      const dup = all.findIndex((o) => o !== t && o.ip === t.ip && o.kind === t.kind && (o.id === o.ip || t.id === t.ip));
+      if (dup < 0) return true;
+      const other = all[dup];
+      if (t.id === t.ip && other.id !== other.ip) return false; // generic loses to real id
+      if (other.id === other.ip && t.id !== t.ip) return true;
+      return i < dup;
+    });
   const sendTargets = [...peerTargets, ...linkedTargets];
   const hasReceiver = peerTargets.length > 0 || linkedTargets.length > 0;
   const hasReceiverRef = useRef(false);
@@ -2006,6 +2018,11 @@ const TAG_PHRASES = [
   "No cables \u2022 No cloud \u2022 No sign-up",
   "Straight over your Wi-Fi",
   "Nothing leaves your home network",
+  // v64 (Ali): new lines for the multi-device update, same style.
+  "PC \u21c4 PC \u2022 Phone \u21c4 PC \u2022 All at once",
+  "Many devices \u2022 Pick who receives",
+  "Classroom mode \u2022 Send to every student",
+  "Clipboard sync \u2022 Copy here, paste there",
 ];
 
 /**
@@ -3304,10 +3321,17 @@ function SettingsView({
       <div className="card setGroup">
         <h3>Device Name</h3>
         <div className="d">How this {desktop ? "PC" : "phone"} appears to your other devices when sending, receiving and sharing clipboard text.</div>
-        <NameField current={desktop ? info?.ownName || "" : deviceName()} showToast={showToast} allowEmpty maxLength={40} toastMsg="Device name saved" onSave={async (n: string) => {
-          if (desktop) { await setServerDeviceName(n); setDeviceName(n || info?.device || "PC"); refresh(); }
-          else setDeviceName(n);
-        }} />
+        {/* v64 (Ali): device name is read-only display — only
+            "Your Display Name" above can be changed. */}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+          <input
+            className="modalInput"
+            style={{ flex: 1, minWidth: 180, marginTop: 0 }}
+            value={desktop ? info?.ownName || "" : deviceName()}
+            readOnly
+            aria-readonly="true"
+          />
+        </div>
       </div>
       <div className="card setGroup">
         <h3>Appearance</h3>

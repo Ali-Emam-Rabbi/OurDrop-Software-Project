@@ -433,7 +433,11 @@ export function startServer({
     // behind the same IP (hotspot/NAT/shared PC) is its own peer,
     // never merged into the first device at that address. Only a
     // headerless request (DownloadManager) refreshes an IP peer.
-    if (!entry && !id) entry = peersAtIp(ip)[0] || null;
+    // v64 dup-fix: a headerless request belongs to the id-keyed
+    // device at that IP when one exists — refreshing the generic
+    // IP entry instead kept a phantom second "Android device"
+    // alive next to the real phone in the send picker.
+    if (!entry && !id) entry = peersAtIp(ip).find((e) => e.ids.size) || peersAtIp(ip)[0] || null;
     if (!entry) {
       // SEC flood: cap peer table + new-peer creation rate per IP
       // (fresh invented ids must not grow memory / toast-spam).
@@ -459,6 +463,26 @@ export function startServer({
       entry.ids.add(id);
       peerById.set(id, entry.key);
       idBinding.set(id, { ip, lastSeen: now }); // QA2-7 tombstone
+      // v64 dup-fix: the phone's DownloadManager downloads are
+      // headerless, so before/without the native service's id
+      // headers the server created a generic IP-only peer
+      // ("Android device") for the SAME phone, and the two never
+      // merged — the picker showed one phone twice. An id-less
+      // entry cannot be addressed as its own device, so once the
+      // real id-keyed peer is here, fold the generic entry away.
+      // Two real devices at one IP both carry ids: untouched.
+      let merged = false;
+      for (const other of peersAtIp(ip)) {
+        if (other !== entry && !other.ids.size) {
+          peerByKey.delete(other.key);
+          peerIpRemove(other.ip, other.key);
+          dlog(`peer-merged key=${other.key} into=${entry.key} ip=${ip}`);
+          merged = true;
+        }
+      }
+      // Silent refresh (no join/left toast): the UI re-reads the
+      // peer list and the phantom entry disappears.
+      if (merged) emit({ type: "peer-active", key: entry.key, ip, name: entry.name });
     }
     if (entry.ip !== ip) {
       peerIpRemove(entry.ip, entry.key);
