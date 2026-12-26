@@ -157,7 +157,7 @@ Delete individual clipboard items or clear the entire history from either device
 - **PC-to-PC sending** — PCs on the same network discover each other by name. Connect by entering the other PC's short **6-digit code** (it rotates regularly; approval is still required), or type its address manually.
 - **Classroom mode** — students join the teacher's PC with the code; the teacher can approve everyone at once and send a file to all students together, see who received it, and re-send to anyone who missed it. Students can be set receive-only with clipboard off — without blocking a student's own phone.
 - **Clipboard to all devices** — clipboard sync now reaches every connected phone and PC (can be switched off in Settings). Text from a phone still lands in the PC Clipboard view first; the Windows clipboard changes only when you press **Copy**.
-- **Per-device names** — set a name for each phone and PC in Settings; transfers show "To / From <name>".
+- **Per-device names** — set a name for each phone and PC in Settings; transfers show `To / From <name>`.
 - **Ethernet fix** — a PC on a cable with the phone on Wi-Fi now shows the correct address and connection state.
 - **Security hardening** — crash fixes for malformed requests, clipboard events are no longer visible to unapproved devices, request-size and flood limits, and a malicious website can no longer control the PC app. The connect code is never sent over the network (verified with a password-authenticated key exchange).
 
