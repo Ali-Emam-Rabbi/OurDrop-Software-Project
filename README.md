@@ -2,7 +2,7 @@
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0b2537,50:0e7490,100:22d3ee&height=200&section=header&text=OURDROP&fontSize=72&fontColor=ffffff&animation=fadeIn&fontAlignY=36&desc=Share%20Freely%20%C2%B7%20Connect%20Seamlessly&descSize=19&descAlignY=58" width="100%"/>
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=21&duration=2800&pause=900&color=22D3EE&center=true&vCenter=true&width=700&lines=PC+%E2%87%84+Mobile+%E2%80%94+over+your+own+Wi-Fi;No+internet+%C2%B7+No+login+%C2%B7+No+cables;Drag+%26+drop+%E2%80%94+in+both+directions;Pause+%26+resume+%E2%80%94+with+SHA-256+verify" alt="Typing SVG" />
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=21&duration=2800&pause=900&color=22D3EE&center=true&vCenter=true&width=700&lines=PC+%E2%87%84+Mobile+%E2%80%94+over+your+own+Wi-Fi;PC+%E2%87%84+PC+%E2%80%94+multi-device+sharing;No+internet+%C2%B7+No+login+%C2%B7+No+cables;Drag+%26+drop+%E2%80%94+in+both+directions;Pause+%26+resume+%E2%80%94+with+SHA-256+verify" alt="Typing SVG" />
 
 <br/>
 
@@ -18,7 +18,7 @@
 <a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64.apk"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_THE_ANDROID_APP-v64-3DDC84?style=for-the-badge" alt="Download OurDrop for Android"/></a>
 <a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64-linux.deb"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_LINUX-.deb_v64-FCC624?style=for-the-badge" alt="Download OurDrop for Linux"/></a>
 
-**Send files of any type between your PC and your Android phone over your own Wi-Fi — no internet, no login, no cables, no cloud.**
+**Send files of any type between your PCs and Android phones over your own Wi-Fi — no internet, no login, no cables, no cloud.**
 
 </div>
 
@@ -26,7 +26,7 @@
 
 ## ✦ What is OurDrop?
 
-OurDrop is a small, fast file-transfer app built by two CSE students. Put your PC and phone on the same Wi-Fi, scan a QR code once, and then just drag & drop — photos, videos, PDFs, ZIPs, APKs, anything — in **both directions**, with live progress, speed and size. The phone can keep receiving in the background with the app closed, and both apps update themselves from inside the app.
+OurDrop is a small, fast file-transfer app built by two CSE students. Put your PCs and phones on the same Wi-Fi, scan a QR code once, and then just drag & drop — photos, videos, PDFs, ZIPs, APKs, anything — in **both directions**, with live progress, speed and size. Connect **several phones and PCs at the same time** and pick exactly who receives each file — one device, some of them, or all at once. The phone can keep receiving in the background with the app closed, and both apps update themselves from inside the app.
 
 No accounts. No uploads to anyone's server. Your files never leave your own network.
 
@@ -99,7 +99,49 @@ Phone and PC both download and install new versions from inside the app
 <td width="50%">
 
 🖥️ **Lives in the tray**
-Starts with Windows into the system tray — ready before you ask, quiet until you click
+Lives quietly in the system tray until you click — start-with-Windows is optional in Settings
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+👥 **Multi-device sending**
+Several phones and PCs connected at once — pick one, some, or all as receivers
+
+</td>
+<td width="50%">
+
+💻 **PC-to-PC transfer**
+Nearby PCs find each other by name; connect with a short 6-digit code, no IP typing
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+🎓 **Classroom mode**
+Students join the teacher's PC with the code — send one file to everyone at once
+
+</td>
+<td width="50%">
+
+📋 **Clipboard sync**
+Copy on one device, paste on another — synced to all connected devices
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+🏷️ **Per-device names**
+Name each phone and PC; transfers show who a file is going to or coming from
+
+</td>
+<td width="50%">
+
+🔌 **Ethernet + Wi-Fi friendly**
+PC on a cable, phone on Wi-Fi — correct address and connection state shown
 
 </td>
 </tr>
@@ -112,6 +154,16 @@ Starts with Windows into the system tray — ready before you ask, quiet until y
 </tr>
 </table>
 
+## ✨ New in v64
+
+- **Multi-device** — connect several phones and PCs at the same time and choose exactly who receives each file: one device, some of them, or all at once. With a single device connected, nothing changes — no extra clicks.
+- **PC-to-PC transfer** — nearby PCs discover each other by name on the same network. Connect with a short **6-digit code** (it rotates regularly, and approval is still required) instead of typing IP addresses.
+- **Classroom mode** — students join the teacher's PC with the code; the teacher can approve everyone at once, send one file to all students together, see who received it, and re-send to anyone who missed it. Students can be set receive-only with clipboard off, without blocking a student's own phone.
+- **Clipboard sync to all devices** — copy on one device and it appears on the others (can be switched off in Settings). Text from a phone lands in the PC Clipboard view first — your Windows clipboard changes only when you press Copy.
+- **Per-device names** — transfers and progress show which device a file is going to or coming from.
+- **Ethernet fix** — a PC on a cable with the phone on Wi-Fi now shows the correct address and connection state.
+- **Security hardening** — malformed requests can no longer crash the app, clipboard events are hidden from unapproved devices, request-size and flood limits, and a malicious website can no longer control the PC app. The connect code is never sent over the network.
+
 ## 🧠 How it works
 
 ```
@@ -120,6 +172,8 @@ Phone and PC on the same Wi-Fi  (or the PC joins the phone's hotspot)
 Open OurDrop on the PC — a local server starts and shows a QR code
         |
 Scan it with the phone  (or pick the PC the phone found automatically)
+        |
+PC-to-PC: pick a nearby PC by name and enter its 6-digit code
         |
 Drag & drop files on either side — live progress, speed and size
         |
