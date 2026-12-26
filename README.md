@@ -9,14 +9,14 @@
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-.deb-FCC624?style=for-the-badge&logo=linux&logoColor=black)
-![Version](https://img.shields.io/badge/Version-v60-0e7490?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-v64-0e7490?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
 <br/>
 
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v60/OurDrop-Setup-v60.exe"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_WINDOWS-Setup_v60-0e7490?style=for-the-badge" alt="Download OurDrop Setup for Windows"/></a>
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v60/OurDrop-v60.apk"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_THE_ANDROID_APP-v60-3DDC84?style=for-the-badge" alt="Download OurDrop for Android"/></a>
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v60/OurDrop-v60-linux.deb"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_LINUX-.deb_v60-FCC624?style=for-the-badge" alt="Download OurDrop for Linux"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-Setup-v64.exe"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_WINDOWS-Setup_v64-0e7490?style=for-the-badge" alt="Download OurDrop Setup for Windows"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64.apk"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_THE_ANDROID_APP-v64-3DDC84?style=for-the-badge" alt="Download OurDrop for Android"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64-linux.deb"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_LINUX-.deb_v64-FCC624?style=for-the-badge" alt="Download OurDrop for Linux"/></a>
 
 **Send files of any type between your PC and your Android phone over your own Wi-Fi — no internet, no login, no cables, no cloud.**
 
@@ -128,23 +128,23 @@ Files land in Downloads on the phone / the shared folder on the PC  ✓
 
 Under the hood: the PC runs a small dependency-free Node.js server (HTTP + a hand-rolled WebSocket for live progress). The phone is a native Android app whose WebView shows the same React UI the PC uses — bundled inside the APK, so it opens straight to the dashboard even before connecting.
 
-## ⬇️ Download — v60 (final)
+## ⬇️ Download — v64
 
 | Platform | File | Notes |
 |---|---|---|
-| 🪟 **Windows 10/11** | [**OurDrop-Setup-v60.exe**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v60/OurDrop-Setup-v60.exe) | Installer — Start Menu + Desktop shortcuts, starts in the tray |
-| 🤖 **Android 7.0+** | [**OurDrop-v60.apk**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v60/OurDrop-v60.apk) | Sideload — Android asks once to allow the install |
-| 🐧 **Linux (Debian/Ubuntu)** | [**OurDrop-v60-linux.deb**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v60/OurDrop-v60-linux.deb) | `sudo dpkg -i OurDrop-v60-linux.deb` |
-| 🗜️ **Windows (portable)** | [**OurDrop-PC-v60.zip**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v60/OurDrop-PC-v60.zip) | Unzip and run — no installation |
+| 🪟 **Windows 10/11** | [**OurDrop-Setup-v64.exe**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-Setup-v64.exe) | Installer — Start Menu + Desktop shortcuts, starts in the tray |
+| 🤖 **Android 7.0+** | [**OurDrop-v64.apk**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64.apk) | Sideload — Android asks once to allow the install |
+| 🐧 **Linux (Debian/Ubuntu)** | [**OurDrop-v64-linux.deb**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64-linux.deb) | `sudo dpkg -i OurDrop-v64-linux.deb` |
+| 🗜️ **Windows (portable)** | [**OurDrop-PC-v64.zip**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-PC-v64.zip) | Unzip and run — no installation |
 
 ## 📦 Versions
 
 | Version | Status | Details |
 |---|---|---|
-| 📱 **Android** | ✅ **Final — v60** (60.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
-| 🖥️ **PC** | ✅ **Final — v60.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
+| 📱 **Android** | ✅ **v64** (64.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
+| 🖥️ **PC** | ✅ **v64.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
 
-OurDrop grew from a small Python prototype (v1) through a full React + Electron + native-Android rewrite (v9) to this final v60 — every version shaped by real on-device testing.
+OurDrop grew from a small Python prototype (v1) through a full React + Electron + native-Android rewrite (v9) to v64 — every version shaped by real on-device testing.
 
 ## 🗂 What's inside
 
@@ -169,7 +169,7 @@ OurDrop-Software-Project/
 └── README.md               · you are here
 ```
 
-> **A note on binary assets:** this Git repository holds the text source. Binary assets — the developer photos, the General Sans fonts, the app icons, the Android launcher/resource images and fonts, and the ZXing jar — travel with the **full source archive (`OurDrop-v60-Full-Source.zip`)** shared alongside the downloads above, because they cannot be stored in this repository. Everything else regenerates from what is here: `npm run build` rebuilds `dist/`, and `build-manual.sh` re-bundles the web UI into the APK.
+> **A note on binary assets:** this Git repository holds the text source. Binary assets — the developer photos, the General Sans fonts, the app icons, the Android launcher/resource images and fonts, and the ZXing jar — travel with the **full source archive (`OurDrop-Software-Project-64-source.zip`)** shared alongside the downloads above, because they cannot be stored in this repository. Everything else regenerates from what is here: `npm run build` rebuilds `dist/`, and `build-manual.sh` re-bundles the web UI into the APK.
 
 ## 🛠 Tech stack
 
