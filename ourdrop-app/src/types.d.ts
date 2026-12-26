@@ -20,6 +20,8 @@ declare global {
       openExternal?: (url: string) => void;
       checkUpdate?: () => void;
       onUpdateResult?: (cb: (r: { status: string }) => void) => void;
+      /** v62: write text to the Windows clipboard (Clipboard view Copy). */
+      copyText?: (text: string) => void;
     };
     OurDropAndroid?: {
       getReceiveProgress?: () => string;
@@ -39,10 +41,18 @@ declare global {
       openConnectFlow?: () => void;
       /** v56: download the update APK natively (DownloadManager) and open the install prompt when it lands. */
       downloadUpdate?: (url: string) => void;
+      /** v61: files shared into OurDrop from other apps (JSON list). */
+      listSharedFiles?: () => string;
+      /** v61: a shared file was sent (or cancelled) — drop it natively. */
+      ackSharedFile?: (token: string) => void;
+      /** v62: write text to the phone clipboard (Clipboard view Copy). */
+      copyToClipboard?: (text: string) => void;
     };
     __odReceived?: (name: string) => void;
     __odDlEvent?: (name: string, ok: boolean, err?: string) => void;
     __odUpdate?: (info: { name: string; notes: string; current: string; apk: string }) => void;
     __odUpdateResult?: (status: string) => void;
+    /** v61: the Android shell shared new file(s) into OurDrop. */
+    __odShared?: () => void;
   }
 }

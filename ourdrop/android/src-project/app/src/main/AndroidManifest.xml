@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="60"
-    android:versionName="60.0">
+    android:versionCode="64"
+    android:versionName="64.0">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -85,6 +85,25 @@
             android:name=".ScannerActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
+
+        <!-- v61: Android share-sheet target — other apps can share
+             any file type to OurDrop; ShareActivity stages the files
+             and the dashboard pushes them to the PC. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
 
     </application>
 </manifest>

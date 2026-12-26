@@ -20,6 +20,14 @@ export interface Info {
   nameTs?: number;
   /** True when the storage folder is one Windows protects with Controlled Folder Access. */
   protectedFolder?: boolean;
+  version?: number;
+  ownId?: string;
+  ownName?: string;
+  ips?: string[];
+  clipboardAll?: boolean;
+  classroom?: boolean;
+  receiveOnly?: boolean;
+  code?: string;
 }
 export interface Peer {
   ip: string;
@@ -27,6 +35,18 @@ export interface Peer {
   ago: number;
   state?: string;
   id?: string | null;
+  key?: string;
+  kind?: string;
+  approved?: boolean;
+  classroom?: boolean;
+  receiveOnly?: boolean;
+}
+export interface NearbyPc { id: string; name: string; ip: string; port: number; lastSeen?: number; classroom?: boolean; receiveOnly?: boolean; stale?: boolean; direction?: string }
+export interface Delivery { id?: string; targetId: string; targetName: string; name: string; path?: string; size: number; sent: number; status: string; at: number; error?: string }
+export interface NearbyInfo {
+  ownId: string; ownName: string; code: string;
+  classroom: boolean; receiveOnly: boolean; clipboardAll: boolean;
+  nearby: NearbyPc[]; linked: NearbyPc[]; pending?: NearbyPc[]; deliveries: Delivery[];
 }
 export interface HistItem {
   name: string;
@@ -64,9 +84,47 @@ export function deviceId(): string {
   return id;
 }
 export function deviceName(): string {
-  return localStorage.getItem("od_device_name") || "Android device";
+  // QA30: on Android the native side owns the stored name (same
+  // SharedPreferences ReceiveService reads), defaulting to
+  // manufacturer+model — web and native never flip-flop.
+  try {
+    const native = (window as any).OurDropAndroid?.getDeviceName?.();
+    if (typeof native === "string" && native.trim()) return native.trim().slice(0, 40);
+  } catch {}
+  return localStorage.getItem("od_device_name") || ((window as any).OurDropAndroid ? "Android device" : "PC");
 }
-const H = () => ({ "x-od-device": deviceName(), "x-od-id": deviceId() });
+export function setDeviceName(n: string) {
+  const v = n.trim().slice(0, 40);
+  try { (window as any).OurDropAndroid?.setDeviceName?.(v); } catch {}
+  if (v) localStorage.setItem("od_device_name", v);
+  else localStorage.removeItem("od_device_name");
+}
+export const deviceKind = () => ((window as any).OurDropAndroid ? "phone" : "pc");
+// QA20: percent-encode the name header (Bangla/emoji are not legal
+// raw header values); the server decodes it.
+// SEC: PC-local control token. In the Electron app it arrives
+// via preload (never in the served bundle, so LAN phones never
+// see it); standalone browser use bootstraps from the #token=
+// fragment the server prints, then strips it from the URL.
+export function localToken(): string {
+  try {
+    const t = (window as any).odDesktop?.getLocalToken?.();
+    if (typeof t === "string" && t) return t;
+  } catch {}
+  try {
+    const m = /[#&]token=([A-Za-z0-9]+)/.exec(location.hash || "");
+    if (m) {
+      sessionStorage.setItem("od_local_token", m[1]);
+      history.replaceState(null, "", location.pathname + location.search);
+      return m[1];
+    }
+    return sessionStorage.getItem("od_local_token") || "";
+  } catch { return ""; }
+}
+const H = () => {
+  const t = localToken();
+  return { "x-od-device": encodeURIComponent(deviceName()), "x-od-id": deviceId(), "x-od-kind": deviceKind(), ...(t ? { "x-od-local-token": t } : {}) };
+};
 
 export async function fetchInfo(): Promise<Info> {
   const r = await fetch("/api/info", { headers: H() });
@@ -90,6 +148,77 @@ export async function postSharedName(
     body: JSON.stringify({ name, ts }),
   });
   return r.json();
+}
+// ---- clipboard sync (v62; history delete/clear v63) ----
+// The PC server is the single store: the last 20 items, newest
+// first, each tagged with the device it came from. The on/off
+// switch is a shared setting either device may flip.
+export interface ClipItem {
+  id: string;
+  text: string;
+  origin: "pc" | "phone";
+  originId?: string | null;
+  originName?: string;
+  originKind?: string;
+  ts: number;
+}
+export async function fetchClipboard(): Promise<{ enabled: boolean; allEnabled: boolean; items: ClipItem[] } | null> {
+  try {
+    const r = await fetch("/api/clipboard", { headers: H() });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return { enabled: j.enabled !== false, allEnabled: j.allEnabled !== false, items: Array.isArray(j.items) ? j.items : [] };
+  } catch {
+    return null;
+  }
+}
+export async function postClipboard(
+  text: string,
+  origin: "pc" | "phone",
+): Promise<{ ok: boolean; item?: ClipItem; error?: string }> {
+  const r = await fetch("/api/clipboard", {
+    method: "POST",
+    headers: { ...H(), "Content-Type": "application/json" },
+    body: JSON.stringify({ text, origin }),
+  });
+  return r.json().catch(() => ({ ok: false, error: "bad_response" }));
+}
+export async function deleteClipboardItem(id: string): Promise<boolean> {
+  try {
+    const r = await fetch("/api/clipboard-delete", {
+      method: "POST",
+      headers: { ...H(), "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok && j.ok === true;
+  } catch {
+    return false;
+  }
+}
+export async function clearClipboard(): Promise<boolean> {
+  try {
+    const r = await fetch("/api/clipboard-clear", {
+      method: "POST",
+      headers: { ...H(), "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok && j.ok === true;
+  } catch {
+    return false;
+  }
+}
+/** Flip the shared clipboard-sync switch; resolves with the
+ *  server's verdict (anything but an explicit false reads as on). */
+export async function setClipboardSync(enabled: boolean): Promise<boolean> {
+  const r = await fetch("/api/clipboard-sync", {
+    method: "POST",
+    headers: { ...H(), "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  const j = await r.json().catch(() => ({}));
+  return j.enabled !== false;
 }
 export async function fetchFiles(): Promise<FileItem[]> {
   const r = await fetch("/api/files", { headers: H() });
@@ -134,7 +263,7 @@ export interface Approvals {
 }
 export async function fetchApprovals(): Promise<Approvals | null> {
   try {
-    const r = await fetch("/api/approvals");
+    const r = await fetch("/api/approvals", { headers: H() });
     if (!r.ok) return null;
     return r.json();
   } catch {
@@ -144,14 +273,14 @@ export async function fetchApprovals(): Promise<Approvals | null> {
 export async function approveIp(ip: string) {
   await fetch("/api/approve", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...H() },
     body: JSON.stringify({ ip }),
   });
 }
 export async function setRequireApproval(on: boolean) {
   await fetch("/api/settings", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...H() },
     body: JSON.stringify({ require_approval: on }),
   });
 }
@@ -395,13 +524,13 @@ export class OutboxUpload {
   state: "idle" | "uploading" | "paused" | "done" | "error" | "cancelled" = "idle";
   offered = false;
 
-  constructor(public path: string, public name: string, public size: number) {}
+  constructor(public path: string, public name: string, public size: number, public targets?: string[]) {}
 
   async start(_onProgress: (sent: number) => void): Promise<{ name: string; sha256: string | null; verified: boolean }> {
     const r = await fetch("/api/outbox", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...H() },
-      body: JSON.stringify({ items: [{ name: this.name, path: this.path }] }),
+      body: JSON.stringify({ items: [{ name: this.name, path: this.path }], targets: this.targets }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "Could not offer the file");
@@ -431,6 +560,29 @@ export class OutboxUpload {
   }
 }
 
+// ---- v64 multi-device (PC-local routes; server enforces) ----
+export async function fetchNearby(): Promise<NearbyInfo | null> {
+  try {
+    const r = await fetch("/api/nearby", { headers: H() });
+    if (!r.ok) return null;
+    return r.json();
+  } catch { return null; }
+}
+async function postLocal(path: string, body: any): Promise<any> {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...H() }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  return { status: r.status, ...j };
+}
+export const connectByCode = (code: string, ip?: string) => postLocal("/api/connect", { code, ip });
+export const discoverPcs = () => postLocal("/api/discover", {});
+export const refreshCode = () => postLocal("/api/code-refresh", {});
+export const setClassroom = (enabled: boolean, receiveOnly: boolean) => postLocal("/api/classroom", { enabled, receiveOnly });
+export const setClipboardAll = (enabled: boolean) => postLocal("/api/clipboard-all", { enabled });
+export const approveAll = () => postLocal("/api/approve-all", {});
+export const setServerDeviceName = (name: string) => postLocal("/api/device-name", { name });
+export const sendToPc = (targets: NearbyPc[], items: { name: string; path: string }[]) =>
+  postLocal("/api/send-to-pc", { targets, items });
+
 // ---- WebSocket live events ----
 export type WsEvent = { type: string; [k: string]: any };
 export function connectWs(onEvent: (e: WsEvent) => void, onState: (up: boolean) => void): () => void {
@@ -449,7 +601,7 @@ export function connectWs(onEvent: (e: WsEvent) => void, onState: (up: boolean) 
     ws.onopen = () => {
       onState(true);
       retry = 0;
-      ws?.send(JSON.stringify({ device: deviceName(), id: deviceId() }));
+      ws?.send(JSON.stringify({ device: deviceName(), id: deviceId(), kind: deviceKind(), token: localToken() || undefined }));
     };
     ws.onmessage = (m) => {
       try {

@@ -1,8 +1,16 @@
 // Preload (CommonJS — required for sandboxed preload scripts).
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
+// SEC: local-control token passed by main via additionalArguments;
+// only this Electron window's preload can read it.
+const odLocalToken = (() => {
+  const a = process.argv.find((x) => x.startsWith("--od-local-token="));
+  return a ? a.slice("--od-local-token=".length) : "";
+})();
+
 contextBridge.exposeInMainWorld("odDesktop", {
   isDesktop: true,
+  getLocalToken: () => odLocalToken,
   pickPaths: () => ipcRenderer.invoke("od:pickPaths"),
   getPathForFile: (file) => webUtils.getPathForFile(file),
   pickFolder: () => ipcRenderer.invoke("od:pickFolder"),
@@ -25,4 +33,7 @@ contextBridge.exposeInMainWorld("odDesktop", {
   // Manual "Check for Updates" (Settings) + its result.
   checkUpdate: () => ipcRenderer.send("od:checkUpdate"),
   onUpdateResult: (cb) => ipcRenderer.on("od:updateResult", (_e, r) => cb(r)),
+  // v62: Clipboard view Copy button — writes via the main process so
+  // the clipboard watcher can mark the text as seen (no echo back).
+  copyText: (text) => ipcRenderer.send("od:copyText", text),
 });

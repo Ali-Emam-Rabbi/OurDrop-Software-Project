@@ -517,7 +517,7 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none !important;
 
 /* ================= v15: modal + danger actions ================= */
 .modalWrap { position: fixed; inset: 0; z-index: 90; background: rgba(2, 10, 24, 0.62); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; padding: 20px; }
-.modalCard { background: var(--card, #0d1d33); border: 1px solid var(--border); border-radius: 16px; padding: 20px; max-width: 420px; width: 100%; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); }
+.modalCard { background: var(--card, #0d1d33); border: 1px solid var(--border); border-radius: 16px; padding: 20px; max-width: 420px; width: 100%; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); max-height: 90dvh; overflow: auto; }
 .modalTitle { font-size: 19px; font-weight: 800; margin-bottom: 6px; }
 .modalInput { width: 100%; box-sizing: border-box; margin-top: 12px; padding: 11px 13px; border-radius: 11px; border: 1px solid var(--border); background: rgba(127, 160, 200, 0.1); color: inherit; font: inherit; font-size: 15px; outline: none; }
 .modalInput:focus { border-color: var(--accent, #38bdf8); }
@@ -867,3 +867,43 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none !important;
 .updStatus { font-size: 13px; font-weight: 600; color: var(--muted); }
 .updStatus.ok { color: var(--ok); }
 .updStatus.err { color: var(--danger); }
+
+/* Clipboard sync (v62; history rows + clear confirm v63) */
+.clipBadge {
+  padding: 3px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; white-space: nowrap;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.clipBadge.sm { padding: 2px 7px; font-size: 9.5px; }
+.clipText {
+  margin-top: 12px; font-size: 14.5px; line-height: 1.55;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 300px; overflow-y: auto;
+  user-select: text; -webkit-user-select: text;
+}
+.clipSetLine {
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 12px; font-size: 13px; font-weight: 600; color: var(--ok);
+}
+.clipInput {
+  width: 100%; box-sizing: border-box; min-height: 64px; resize: vertical;
+  margin-bottom: 10px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--card2);
+  color: inherit; font-size: 14px;
+}
+.clipHistTitle { margin: 18px 2px 10px; font-size: 15px; }
+.clipRow {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 0; border-bottom: 1px solid var(--border);
+}
+.clipRow:last-child { border-bottom: none; }
+.clipSnippet {
+  flex: 1; min-width: 0; font-size: 13.5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  user-select: text; -webkit-user-select: text;
+}
+.clipTime { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.clipHistHead { display: flex; align-items: center; gap: 10px; margin: 18px 2px 10px; }
+.clipConfirm { display: inline-flex; align-items: center; gap: 8px; }

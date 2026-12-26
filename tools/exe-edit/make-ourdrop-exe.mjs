@@ -35,13 +35,13 @@ vi.setStringValues(lang, {
   CompanyName: "OurDrop",
   OriginalFilename: "OurDrop.exe",
   InternalName: "OurDrop",
-  ProductVersion: "60.0.0",
-  FileVersion: "60.0.0",
+  ProductVersion: "64.0.0",
+  FileVersion: "64.0.0",
   LegalCopyright: "Copyright © 2026 Ali Emam Rabbi & Sadhin Khan",
 });
 try {
-  vi.setFileVersion(60, 0, 0, 0, lang);
-  vi.setProductVersion(60, 0, 0, 0, lang);
+  vi.setFileVersion(64, 0, 0, 0, lang);
+  vi.setProductVersion(64, 0, 0, 0, lang);
 } catch (e) {
   console.log("fixed-info skip:", e.message);
 }

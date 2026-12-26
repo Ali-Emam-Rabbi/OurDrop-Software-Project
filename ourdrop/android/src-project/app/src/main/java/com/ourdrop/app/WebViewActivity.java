@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
@@ -47,11 +48,18 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.UUID;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -180,6 +188,21 @@ public class WebViewActivity extends Activity {
                 prefs.edit().putString("device_id", id).apply();
             }
             return id;
+        }
+
+        /** QA30: stored device name shared with ReceiveService;
+         *  empty clears back to manufacturer+model. */
+        @JavascriptInterface
+        public String getDeviceName() {
+            return ReceiveService.deviceLabel(WebViewActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setDeviceName(String name) {
+            String v = name == null ? "" : name.trim();
+            if (v.length() > 40) v = v.substring(0, 40);
+            if (v.isEmpty()) prefs.edit().remove("device_name").apply();
+            else prefs.edit().putString("device_name", v).apply();
         }
 
         @JavascriptInterface
@@ -388,6 +411,45 @@ public class WebViewActivity extends Activity {
                 i.putExtra(MainActivity.EXTRA_CONNECT_FLOW, true);
                 startActivityForResult(i, REQ_CONNECT_FLOW);
             });
+        }
+
+        /**
+         * v61: files staged from the Android share sheet, as a JSON
+         * array of {token, name, size}. The dashboard uploads each
+         * one to the PC (fetching its bytes from /__odshare/<token>)
+         * and then acks it.
+         */
+        @JavascriptInterface
+        public String listSharedFiles() {
+            try {
+                return ShareStore.list(WebViewActivity.this).toString();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        /** The PC has this staged share — delete the staged copy. */
+        @JavascriptInterface
+        public void ackSharedFile(String token) {
+            if (token == null || token.isEmpty()) return;
+            ShareStore.remove(WebViewActivity.this, token);
+        }
+
+        /**
+         * v62: put text on the phone clipboard (the dashboard's
+         * clipboard view "copy" action for an entry from the PC).
+         */
+        @JavascriptInterface
+        public void copyToClipboard(String text) {
+            if (text == null || text.isEmpty()) return;
+            try {
+                ClipboardManager cm = (ClipboardManager)
+                        getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("OurDrop", text));
+                }
+            } catch (Exception ignored) {
+            }
         }
 
         /** Open the system Downloads screen so the user can find received files. */
@@ -623,6 +685,52 @@ public class WebViewActivity extends Activity {
         }
     }
 
+    /**
+     * v61: serve one staged share-sheet file to the dashboard under
+     * /__odshare/<token>, so the web UI can upload it to the PC like
+     * a picked file. Unknown tokens get a plain 404.
+     */
+    private android.webkit.WebResourceResponse serveSharedFile(String token) {
+        String t = token == null ? "" : token;
+        try {
+            int slash = t.indexOf('/');
+            if (slash >= 0) t = t.substring(0, slash);
+            File f = ShareStore.fileFor(this, t);
+            if (f == null) {
+                return new android.webkit.WebResourceResponse(
+                        "text/plain", "UTF-8", 404, "Not Found", null,
+                        new ByteArrayInputStream(new byte[0]));
+            }
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Length", String.valueOf(f.length()));
+            headers.put("Cache-Control", "no-store");
+            return new android.webkit.WebResourceResponse(
+                    "application/octet-stream", null, 200, "OK", headers,
+                    new FileInputStream(f));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * v61: after a page load, if share-sheet files are staged, tell
+     * the dashboard (window.__odShared) so it uploads them to the PC.
+     * The short delay lets the page finish wiring its handlers.
+     */
+    private void maybePushSharedFiles() {
+        try {
+            if (webView != null && ShareStore.hasPending(this)) {
+                uiHandler.postDelayed(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript(
+                                "window.__odShared&&window.__odShared()", null);
+                    }
+                }, 500);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private static String mimeForPath(String p) {
         String l = p.toLowerCase(java.util.Locale.ROOT);
         if (l.endsWith(".html")) return "text/html";
@@ -816,6 +924,7 @@ public class WebViewActivity extends Activity {
         // tick; the tick itself now re-derives the predicate.
         tickWatchdog();
         maybeCheckForUpdate();
+        maybeSyncPhoneClipboard();
         // v56: an update APK that finished downloading while Android's
         // install-permission step was up resumes into the install
         // prompt the moment the user returns with it granted. If it
@@ -832,6 +941,126 @@ public class WebViewActivity extends Activity {
                 else prefs.edit().remove("upd_install_pending").apply();
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * v62 clipboard sync, phone -> PC: when the user returns to the
+     * app with new text on the phone clipboard, post it to the PC's
+     * /api/clipboard (origin "phone"). Text that arrived from the PC
+     * or another phone (clip_remote_text, written by
+     * ReceiveService.pollClipboard for either) or was already sent
+     * (clip_sent_text) is
+     * never echoed back, and a text the PC already holds as its own
+     * entry is not duplicated either. The PC -> phone direction
+     * lives in ReceiveService.pollClipboard.
+     */
+    private void maybeSyncPhoneClipboard() {
+        try {
+            ClipboardManager cm;
+            ClipData clip;
+            CharSequence cs;
+            if (prefs == null || baseUrl == null || offlineMode
+                    || (cm = (ClipboardManager)
+                            getSystemService(Context.CLIPBOARD_SERVICE)) == null
+                    || !cm.hasPrimaryClip()
+                    || (clip = cm.getPrimaryClip()) == null
+                    || clip.getItemCount() == 0
+                    || (cs = clip.getItemAt(0).getText()) == null) {
+                return;
+            }
+            final String text = cs.toString();
+            if (text.trim().isEmpty() || text.length() > 102400
+                    || text.equals(prefs.getString("clip_remote_text", ""))
+                    || text.equals(prefs.getString("clip_sent_text", ""))) {
+                return;
+            }
+            final String base = baseUrl;
+            new Thread(() -> {
+                try {
+                    String body = clipHttpGet(base + "/api/clipboard");
+                    if (body == null) return;
+                    JSONObject root = new JSONObject(body);
+                    if (!root.optBoolean("enabled", true)) return;
+                    JSONArray items = root.optJSONArray("items");
+                    if (items != null) {
+                        for (int i = 0; i < items.length(); i++) {
+                            JSONObject item = items.optJSONObject(i);
+                            if (item != null
+                                    && "pc".equals(item.optString("origin", ""))
+                                    && text.equals(item.optString("text", ""))) {
+                                return; // the PC already has this text
+                            }
+                        }
+                    }
+                    JSONObject payload = new JSONObject();
+                    payload.put("text", text);
+                    payload.put("origin", "phone");
+                    if (clipHttpPost(base + "/api/clipboard", payload.toString())) {
+                        prefs.edit().putString("clip_sent_text", text).apply();
+                    }
+                } catch (Exception ignored) {
+                }
+            }).start();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Same persistent device id the rest of the app uses. */
+    private String clipDeviceId() {
+        String id = prefs.getString("device_id", null);
+        if (id == null) {
+            id = UUID.randomUUID().toString();
+            prefs.edit().putString("device_id", id).apply();
+        }
+        return id;
+    }
+
+    private String clipHttpGet(String url) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(2000);
+            c.setReadTimeout(2000);
+            c.setRequestProperty("x-od-id", clipDeviceId());
+            c.setRequestProperty("x-od-device", Uri.encode(ReceiveService.deviceLabel(WebViewActivity.this)));
+            c.setRequestProperty("x-od-kind", "phone");
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(c.getInputStream()))) {
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line);
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private boolean clipHttpPost(String url, String json) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(2000);
+            c.setReadTimeout(2000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setRequestProperty("x-od-id", clipDeviceId());
+            c.setRequestProperty("x-od-device", Uri.encode(ReceiveService.deviceLabel(WebViewActivity.this)));
+            c.setRequestProperty("x-od-kind", "phone");
+            byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+            c.setRequestProperty("Content-Length", String.valueOf(bytes.length));
+            try (OutputStream os = c.getOutputStream()) {
+                os.write(bytes);
+            }
+            return c.getResponseCode() == 200;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
         }
     }
 
@@ -1081,8 +1310,13 @@ public class WebViewActivity extends Activity {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
+                String path = u != null ? u.getPath() : null;
+                // v61: staged share-sheet files are served to the
+                // dashboard from here, on whichever origin it runs.
+                if (path != null && path.startsWith("/__odshare/")) {
+                    return serveSharedFile(path.substring("/__odshare/".length()));
+                }
                 if (u != null && OFFLINE_HOST.equals(u.getHost())) {
-                    String path = u.getPath();
                     if (path != null && !path.startsWith("/api") && !"/ws".equals(path)) {
                         android.webkit.WebResourceResponse r = serveBundled(path);
                         if (r != null) return r;
@@ -1103,6 +1337,9 @@ public class WebViewActivity extends Activity {
                 }
                 if (u != null && baseUrl != null && u.startsWith(baseUrl)) {
                     onPageLoadedOk();
+                }
+                if (u != null && !u.equals(failedUrl)) {
+                    maybePushSharedFiles();
                 }
             }
 
@@ -1181,7 +1418,11 @@ public class WebViewActivity extends Activity {
             // be served stale from a previous APK's cache either.
             // v58: bumped per the standing per-native-release rule
             // (the bridge surface itself is unchanged this release).
-            final int UI_GEN = 33;
+            // v63: bumped again — the bridge gained the share-sheet
+            // (v61) and clipboard (v62) methods since.
+            // v64: bumped — multi-device web UI must not be masked by
+            // a v63 cached copy.
+            final int UI_GEN = 37;
             if (prefs.getInt("ui_gen", 0) < UI_GEN) {
                 webView.clearCache(true);
                 prefs.edit().putInt("ui_gen", UI_GEN).apply();

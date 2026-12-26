@@ -12,6 +12,9 @@ export function attachWebSocket(server, onClientMessage, onActivity, onClose) {
   const pingTimer = setInterval(() => {
     const now = Date.now();
     for (const s of clients) {
+      // SEC flood: a socket that stops reading must not buffer
+      // broadcasts unboundedly in this process.
+      if (s.writableLength > 1048576) { try { s.destroy(); } catch {} clients.delete(s); lastActivity.delete(s); continue; }
       if (now - (lastActivity.get(s) || 0) > 15000) {
         try {
           s.destroy();
@@ -27,6 +30,24 @@ export function attachWebSocket(server, onClientMessage, onActivity, onClose) {
 
   server.on("upgrade", (req, socket) => {
     if (!req.url.startsWith("/ws")) {
+      socket.destroy();
+      return;
+    }
+    // SEC: a malicious website must not open a socket to the
+    // local app and read live events. Browsers always send
+    // Origin on WS; legit OurDrop UI is same-origin.
+    const origin = req.headers.origin;
+    if (origin) {
+      try {
+        if (new URL(origin).host !== req.headers.host) { socket.destroy(); return; }
+      } catch { socket.destroy(); return; }
+    }
+    // SEC flood: connection caps (total + per IP).
+    const ip0 = (socket.remoteAddress || "").replace("::ffff:", "");
+    let sameIp = 0;
+    for (const c of clients) if (c._odIp === ip0) sameIp++;
+    if (clients.size >= 128 || sameIp >= 16) {
+      try { socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n"); } catch {}
       socket.destroy();
       return;
     }
@@ -50,7 +71,11 @@ export function attachWebSocket(server, onClientMessage, onActivity, onClose) {
     lastActivity.set(socket, Date.now());
 
     let buf = Buffer.alloc(0);
+    let frameWindowStart = Date.now();
+    let frameCount = 0;
     socket.on("data", (chunk) => {
+      // SEC flood: legit client sends one small hello + pongs.
+      if (buf.length + chunk.length > 65536) { socket.destroy(); return; }
       buf = Buffer.concat([buf, chunk]);
       while (buf.length >= 2) {
         const fin = (buf[0] & 0x80) !== 0;
@@ -69,7 +94,14 @@ export function attachWebSocket(server, onClientMessage, onActivity, onClose) {
         }
         const maskOff = off;
         if (masked) off += 4;
+        // SEC flood: reject oversized/fragmented frames from the
+        // header, before the payload is buffered. Control frames
+        // must be final and <=125 bytes (RFC 6455).
+        if (len > 16384 || !fin || op === 0 || (op >= 8 && len > 125)) { socket.destroy(); return; }
         if (buf.length < off + len) return;
+        const nowF = Date.now();
+        if (nowF - frameWindowStart > 10000) { frameWindowStart = nowF; frameCount = 0; }
+        if (++frameCount > 60) { socket.destroy(); return; }
         let payload = buf.subarray(off, off + len);
         if (masked) {
           const mask = buf.subarray(maskOff, maskOff + 4);
@@ -133,9 +165,13 @@ export function attachWebSocket(server, onClientMessage, onActivity, onClose) {
   }
 
   return {
-    broadcast(obj) {
+    broadcast(obj, canReceive) {
       const msg = JSON.stringify(obj);
-      for (const s of clients) sendFrame(s, 1, msg);
+      for (const s of clients) {
+        if (canReceive && !canReceive(s, obj)) continue;
+        if (s.writableLength > 1048576) { try { s.destroy(); } catch {} clients.delete(s); lastActivity.delete(s); continue; }
+        sendFrame(s, 1, msg);
+      }
     },
     count: () => clients.size,
   };

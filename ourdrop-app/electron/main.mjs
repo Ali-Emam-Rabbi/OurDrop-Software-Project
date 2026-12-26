@@ -1,9 +1,10 @@
 // OurDrop desktop — Electron main process.
 // Starts the Node server, opens the React UI, bridges native actions,
 // adds system tray, native notifications and start-with-Windows.
-import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, Notification, session } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, Notification, session, clipboard } from "electron";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { startServer, loadSettings, saveSettings, lanIp } from "../server/server.mjs";
 import crypto from "node:crypto";
@@ -152,6 +153,7 @@ const lastJoinNotify = new Map();
 const lastLeftNotify = new Map();
 function onServerEvent(evt) {
   if (!evt || typeof evt !== "object") return;
+  clipPeerTrack(evt); // v62: the clipboard watcher follows peer presence
   const who = evt.name && evt.name !== "Android device" ? evt.name : "A device";
   const key = evt.key || evt.ip || who;
   const now = Date.now();
@@ -176,6 +178,97 @@ function onServerEvent(evt) {
   // peer-unresponsive / peer-active: internal states — never notified.
 }
 
+// ---------- clipboard sync watcher (v62) ----------
+// While clipboard sync is ON and a phone peer is connected, watch the
+// Windows clipboard (~750 ms). Genuinely new text is posted to the
+// local server as a 'pc' clipboard item; the phone's ReceiveService
+// picks it up and sets it as the Android clipboard. Text copied while
+// sync is OFF or no phone is connected is only remembered (never
+// sent later), so only copies made during a live sync session cross
+// over. Incoming items are NEVER written to the Windows clipboard
+// here (v64 keeps this v63 rule exactly: clipboard-to-all applies
+// to phones' system clipboards; on PC the item lands in the
+// Clipboard view and only the Copy button changes Windows
+// clipboard) — the only writer is the renderer's Copy button,
+// through od:copyText below, which also marks the text as seen so
+// this watcher never echoes an item back.
+const clipPeers = new Set();
+let localToken = ""; // SEC: per-boot local-control token from server
+let clipLastSeen = null;
+let clipTimer = null;
+function clipPeerTrack(evt) {
+  const key = evt.key || evt.ip;
+  if (!key) return;
+  if (evt.type === "peer-joined" || evt.type === "peer-active") clipPeers.add(key);
+  else if (evt.type === "peer-left" || evt.type === "peer-unresponsive") clipPeers.delete(key);
+}
+// v64 identity, matching the server's ownHeaders(): the stable
+// device_id the server persists in the settings file (created at
+// server start, before this watcher runs) and the editable
+// device_name, defaulting to the hostname so two PCs never present
+// the same generic name.
+function clipOwnHeaders() {
+  const s = loadSettings(baseDir);
+  const h = {
+    "x-od-device": encodeURIComponent(s.device_name || os.hostname()),
+    "x-od-kind": "pc",
+  };
+  if (s.device_id) h["x-od-id"] = s.device_id;
+  if (localToken) h["x-od-local-token"] = localToken;
+  return h;
+}
+let clipTickBusy = false;
+async function clipTick() {
+  // HARDENED (v62 hotfix): this watcher runs on a 750 ms interval for
+  // the app's whole life, so NOTHING inside it may ever throw — an
+  // exception escaping an interval callback surfaces as Electron's
+  // "JavaScript error occurred in the main process" dialog. The whole
+  // body is wrapped, and the busy flag keeps overlapping async ticks
+  // from interleaving (the original sync version could not overlap).
+  if (clipTickBusy) return;
+  clipTickBusy = true;
+  try {
+    let text = "";
+    try {
+      // Electron 45's main-process clipboard module is ASYNC:
+      // readText() returns a Promise<string>, NOT a string. The v62
+      // code treated the result as a string, so `text` was a Promise
+      // object — a fresh one every tick, so the === dedupe below
+      // never matched and text.trim() threw TypeError on every tick
+      // once a phone peer opened the gate (the repeating error dialog
+      // on real Windows, 2026-11-23). Always await + coerce.
+      const raw = await clipboard.readText();
+      text = typeof raw === "string" ? raw : "";
+    } catch {
+      return;
+    }
+    const s = loadSettings(baseDir);
+    if (s.clipboard_sync === false || clipPeers.size === 0) {
+      clipLastSeen = text; // track silently — not eligible to send
+      return;
+    }
+    if (clipLastSeen === null) {
+      clipLastSeen = text; // first look: baseline only, never blast the old clipboard
+      return;
+    }
+    if (text === clipLastSeen) return;
+    clipLastSeen = text;
+    if (!text.trim()) return; // non-text or whitespace-only copy
+    if (Buffer.byteLength(text, "utf8") > 100 * 1024) return; // ~100 KB cap, same as the server
+    fetch(`http://127.0.0.1:${serverPort}/api/clipboard`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...clipOwnHeaders() },
+      body: JSON.stringify({ text, origin: "pc" }),
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => {});
+  } catch {
+    // Swallowed by design: a clipboard watcher must never crash or
+    // dialog the app, whatever the OS clipboard/settings/fetch do.
+  } finally {
+    clipTickBusy = false;
+  }
+}
+
 async function boot() {
   baseDir = appBaseDir();
   // v60: sweep stale update installers left by earlier updates
@@ -195,6 +288,13 @@ async function boot() {
   const started = await startServer({ baseDir, dataDir: app.getPath("userData"), onEvent: onServerEvent });
   getSharedDir = started.getSharedDir;
   serverPort = started.port;
+  localToken = started.localToken || "";
+
+  // v62: start the clipboard watcher now that the server is up.
+  if (!clipTimer) {
+    clipTimer = setInterval(clipTick, 750);
+    if (clipTimer.unref) clipTimer.unref();
+  }
 
   // v50: the Files list's Download button is a plain <a download>;
   // Electron silently drops those unless a will-download handler
@@ -226,7 +326,16 @@ async function boot() {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      // SEC: token only for this window's preload; the preload
+      // bridge must never follow the window to another origin.
+      additionalArguments: localToken ? [`--od-local-token=${localToken}`] : [],
     },
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    try {
+      const u = new URL(url);
+      if (!(u.hostname === "127.0.0.1" && Number(u.port) === serverPort)) e.preventDefault();
+    } catch { e.preventDefault(); }
   });
   win.loadURL(`http://127.0.0.1:${serverPort}/`);
   // No separate splash window anymore: the window appears as soon as
@@ -512,6 +621,22 @@ async function checkForUpdatePc(manual = false) {
 // Manual "Check for Updates" from Settings: same detection as the
 // automatic check, but it always runs and reports its result.
 ipcMain.on("od:checkUpdate", () => { checkForUpdatePc(true); });
+
+// v62: the Clipboard view's Copy button — the ONLY path that writes
+// to the Windows clipboard from app data. The written text is marked
+// as seen so the clipboard watcher never echoes it back to the phone
+// as if the user had copied it on the PC.
+ipcMain.on("od:copyText", (_e, text) => {
+  try {
+    const t = String(text || "");
+    if (!t) return;
+    // Electron 45: writeText() returns a Promise — guard it so a
+    // rejected write can never become an unhandled rejection dialog.
+    const p = clipboard.writeText(t);
+    if (p && typeof p.catch === "function") p.catch(() => {});
+    clipLastSeen = t;
+  } catch {}
+});
 
 // ---- v56: the update popup's Download button downloads the Setup
 // INSIDE the app. Until v55 it handed the Drive link to the browser

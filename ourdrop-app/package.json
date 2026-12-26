@@ -1,7 +1,7 @@
 {
   "name": "ourdrop",
   "productName": "OurDrop",
-  "version": "60.0.0",
+  "version": "64.0.0",
   "private": true,
   "description": "OurDrop \u2014 PC \u21c4 Mobile file transfer over local Wi-Fi",
   "main": "electron/main.mjs",

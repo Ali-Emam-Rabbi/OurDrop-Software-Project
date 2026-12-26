@@ -8,6 +8,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -368,6 +370,7 @@ public class ReceiveService extends Service {
         try {
             poll();
             reportRxProgress();
+            pollClipboard();
             if (failCount != 0) {
                 failCount = 0;
                 stopFinder();
@@ -600,7 +603,8 @@ public class ReceiveService extends Service {
 
     private String readGet(HttpURLConnection c) throws Exception {
         c.setRequestProperty("x-od-id", deviceId());
-        c.setRequestProperty("x-od-device", deviceLabel());
+        c.setRequestProperty("x-od-device", Uri.encode(deviceLabel(this)));
+        c.setRequestProperty("x-od-kind", "phone");
         c.setConnectTimeout(2000);
         c.setReadTimeout(2000);
         StringBuilder sb = new StringBuilder();
@@ -617,6 +621,73 @@ public class ReceiveService extends Service {
             c.disconnect();
         }
         return sb.toString();
+    }
+
+    /**
+     * v62 clipboard sync, PC -> phone: when the PC's latest clipboard
+     * entry came from the PC and this phone has not applied it yet,
+     * put it on the phone clipboard. clip_applied_id / clip_applied_ts
+     * remember what was applied (a re-polled or older entry is never
+     * re-applied), and clip_remote_text lets the phone -> PC side
+     * (WebViewActivity.maybeSyncPhoneClipboard) recognise this text
+     * as remotely-originated instead of echoing it back.
+     *
+     * v64 multi-device: when the server's "clipboard goes to all
+     * devices" setting is on (allEnabled, default on), an entry from
+     * ANOTHER phone is applied too — never this phone's own entry
+     * (originId compared with this phone's device id). With allEnabled
+     * off the rule is exactly the v62/v63 one: PC entries only.
+     */
+    private void pollClipboard() {
+        try {
+            if (baseUrl == null) return;
+            JSONObject root = new JSONObject(httpGetText(baseUrl + "/api/clipboard"));
+            JSONObject latest = root.optJSONObject("latest");
+            boolean eligible = false;
+            if (latest != null) {
+                String origin = latest.optString("origin",
+                        latest.optString("originKind", ""));
+                String originId = latest.optString("originId", "");
+                if ("pc".equals(origin)) {
+                    // PC entry (a pre-v64 entry may carry no originId —
+                    // still applied, exactly as before), but never an
+                    // entry this phone itself somehow originated.
+                    eligible = !deviceId().equals(originId);
+                } else if ("phone".equals(origin)
+                        && root.optBoolean("allEnabled", true)) {
+                    // Another phone's entry only: the origin id must be
+                    // present (a pre-v64 phone entry has none and could
+                    // be this phone's own) and must not be this phone.
+                    eligible = !originId.isEmpty()
+                            && !"null".equals(originId)
+                            && !deviceId().equals(originId);
+                }
+            }
+            if (root.optBoolean("enabled", true) && latest != null && eligible) {
+                String id = latest.optString("id", "");
+                String text = latest.optString("text", "");
+                if (id.isEmpty() || text.trim().isEmpty()
+                        || id.equals(prefs.getString("clip_applied_id", ""))) {
+                    return;
+                }
+                long ts = latest.optLong("ts", 0);
+                long appliedTs = prefs.getLong("clip_applied_ts", 0);
+                ClipboardManager cm;
+                // QA30: >= with the id check above — a same-ms newer
+                // item (different id) must not be skipped.
+                if ((ts <= 0 || appliedTs <= 0 || ts >= appliedTs)
+                        && (cm = (ClipboardManager)
+                                getSystemService(Context.CLIPBOARD_SERVICE)) != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("OurDrop", text));
+                    prefs.edit()
+                            .putString("clip_applied_id", id)
+                            .putString("clip_remote_text", text)
+                            .putLong("clip_applied_ts", ts)
+                            .apply();
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void poll() throws Exception {
@@ -866,6 +937,8 @@ public class ReceiveService extends Service {
                     c.setRequestProperty("Content-Type", "application/json");
                     String did = pr.getString("device_id", "");
                     c.setRequestProperty("x-od-id", did);
+                    c.setRequestProperty("x-od-device", Uri.encode(deviceLabel(ctx)));
+                    c.setRequestProperty("x-od-kind", "phone");
                     c.setConnectTimeout(2000);
                     c.setReadTimeout(2000);
                     c.setDoOutput(true);
@@ -990,7 +1063,8 @@ public class ReceiveService extends Service {
         c.setRequestMethod("POST");
         c.setRequestProperty("Content-Type", "application/json");
         c.setRequestProperty("x-od-id", deviceId());
-        c.setRequestProperty("x-od-device", deviceLabel());
+        c.setRequestProperty("x-od-device", Uri.encode(deviceLabel(this)));
+        c.setRequestProperty("x-od-kind", "phone");
         c.setConnectTimeout(2000);
         c.setReadTimeout(2000);
         c.setDoOutput(true);
@@ -1069,7 +1143,25 @@ public class ReceiveService extends Service {
         return id;
     }
 
-    private String deviceLabel() {
+    /** Display name for this phone: manufacturer + model, so two
+     *  different phones never present the same generic name (the web
+     *  UI's localStorage name is not visible to native code, and no
+     *  native name preference exists). Shared with WebViewActivity's
+     *  clipboard calls so every native request names the phone alike. */
+    /** QA30: the stored device name (set from web Settings through
+     *  the bridge) wins; otherwise manufacturer+model. Native and
+     *  web read the same SharedPreferences value — no flip-flop. */
+    static String deviceLabel(android.content.Context ctx) {
+        try {
+            String stored = ctx.getSharedPreferences("ourdrop", android.content.Context.MODE_PRIVATE)
+                    .getString("device_name", "");
+            if (stored != null && !stored.trim().isEmpty()) return stored.trim();
+        } catch (Exception ignored) {
+        }
+        return deviceLabel();
+    }
+
+    static String deviceLabel() {
         String m = (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim())
                 + " " + (Build.MODEL == null ? "" : Build.MODEL.trim());
         m = m.trim();
@@ -1085,7 +1177,13 @@ public class ReceiveService extends Service {
             Set<String> dl = new HashSet<>(prefs.getStringSet(dlKey(), new HashSet<>()));
             String key = name + "|" + size + "|" + mtime;
             String pairKey = name + "|" + size;
-            if (dl.contains(key) || dl.contains(pairKey)) return; // never twice
+            // v63: only the exact offer (name|size|mtime) is deduped.
+            // The pair key (name|size) must NOT block here — a file
+            // received once and then re-sent from the PC (a new offer
+            // with a new mtime, e.g. after the PC's receive folder
+            // changed) was silently refused forever because its pair
+            // key was still marked downloaded.
+            if (dl.contains(key)) return; // never twice
             dl.add(key);
             dl.add(pairKey); // the WebView bridge checks the pair key
             Set<String> seen = new HashSet<>(prefs.getStringSet(seenKey(), new HashSet<>()));
