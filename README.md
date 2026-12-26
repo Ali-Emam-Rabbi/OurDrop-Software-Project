@@ -18,7 +18,7 @@
 <a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64.apk"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_THE_ANDROID_APP-v64-3DDC84?style=for-the-badge" alt="Download OurDrop for Android"/></a>
 <a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64-linux.deb"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_LINUX-.deb_v64-FCC624?style=for-the-badge" alt="Download OurDrop for Linux"/></a>
 
-**Send files of any type between your PCs and Android phones over your own Wi-Fi, with no internet, no login, no cables, no cloud.**
+**Move files between your PCs and Android phones over your own Wi-Fi. No internet, no login, no cables, nothing uploaded anywhere.**
 
 </div>
 
@@ -26,9 +26,11 @@
 
 ## ✦ What is OurDrop?
 
-OurDrop is a small, fast file-transfer app built by two CSE students. Put your PCs and phones on the same Wi-Fi, scan a QR code once, and then just drag & drop: photos, videos, PDFs, ZIPs, APKs, anything, in **both directions**, with live progress, speed and size. Connect **several phones and PCs at the same time** and pick exactly who receives each file: one device, some of them, or all at once. The phone can keep receiving in the background with the app closed, and both apps update themselves from inside the app.
+We built OurDrop because moving files between our own devices always felt harder than it should be. Cables, chat apps that shrink your photos, cloud uploads for a file that only needs to travel across the room. OurDrop skips all of that.
 
-No accounts. No uploads to anyone's server. Your files never leave your own network.
+Put your PCs and phones on the same Wi-Fi, scan a QR code once, and drag and drop. Photos, videos, PDFs, ZIPs, APKs, whatever you have, in **both directions**, with live progress, speed and size on screen. You can connect **several phones and PCs at the same time** and choose exactly who gets each file: one device, a few of them, or everybody at once. Your phone keeps receiving in the background even with the app closed, and both apps can update themselves from inside.
+
+No accounts, and nothing gets uploaded to anyone's server. Your files stay on your own network, start to finish.
 
 ## ⚡ Features
 
@@ -37,13 +39,13 @@ No accounts. No uploads to anyone's server. Your files never leave your own netw
 <td width="50%">
 
 📷 **QR-code connect**
-Scan the code on the PC screen and you are connected, with no typing IP addresses
+Point your phone at the code on the PC screen and you are in. No IP addresses to type
 
 </td>
 <td width="50%">
 
 🖱️ **Drag & drop sending**
-Drop files on the app, or pick them: many files at once, any type, any size
+Drop files onto the app or pick them the usual way. Many at once, any type, any size
 
 </td>
 </tr>
@@ -51,13 +53,13 @@ Drop files on the app, or pick them: many files at once, any type, any size
 <td width="50%">
 
 🔁 **Both-direction transfer**
-PC → phone and phone → PC, from the same simple screen
+PC to phone and phone to PC, all from the same simple screen
 
 </td>
 <td width="50%">
 
 ⏸️ **Chunked uploads with pause & resume**
-Big files move in 4 MB chunks; pause, resume, or survive a dropped connection
+Big files move in 4 MB chunks, so you can pause, resume, or pick up after a dropped connection
 
 </td>
 </tr>
@@ -65,13 +67,13 @@ Big files move in 4 MB chunks; pause, resume, or survive a dropped connection
 <td width="50%">
 
 🔐 **SHA-256 verification**
-Every finished upload is hash-checked, so a "completed" file is a correct file
+Every finished upload gets hash-checked, so when it says done, the file is actually correct
 
 </td>
 <td width="50%">
 
 📥 **Background auto-receive**
-The Android foreground service receives while the app is closed or the screen is off
+Files still arrive while the app is closed or your screen is off
 
 </td>
 </tr>
@@ -79,13 +81,13 @@ The Android foreground service receives while the app is closed or the screen is
 <td width="50%">
 
 📶 **Phone-hotspot support**
-No router? The PC can join the phone's hotspot and everything still works
+No router around? Let the PC join your phone's hotspot and everything still works
 
 </td>
 <td width="50%">
 
 🔍 **mDNS auto-discovery**
-The phone finds the PC on the network by itself (`_ourdrop._tcp`)
+Your phone spots the PC on the network by itself (`_ourdrop._tcp`)
 
 </td>
 </tr>
@@ -93,13 +95,13 @@ The phone finds the PC on the network by itself (`_ourdrop._tcp`)
 <td width="50%">
 
 🔄 **In-app updates**
-Phone and PC both download and install new versions from inside the app
+New versions download and install from inside the app, on phone and PC alike
 
 </td>
 <td width="50%">
 
 🖥️ **Lives in the tray**
-Lives quietly in the system tray until you click. Start-with-Windows is optional in Settings
+Sits quietly in the system tray until you need it. Starting with Windows is optional, in Settings
 
 </td>
 </tr>
@@ -107,13 +109,13 @@ Lives quietly in the system tray until you click. Start-with-Windows is optional
 <td width="50%">
 
 👥 **Multi-device sending**
-Several phones and PCs connected at once. Pick one, some, or all as receivers
+Keep several phones and PCs connected, then pick one, some, or all of them to receive
 
 </td>
 <td width="50%">
 
 💻 **PC-to-PC transfer**
-Nearby PCs find each other by name; connect with a short 6-digit code, no IP typing
+Nearby PCs show up by name. Type the short 6-digit code and you are connected
 
 </td>
 </tr>
@@ -121,13 +123,13 @@ Nearby PCs find each other by name; connect with a short 6-digit code, no IP typ
 <td width="50%">
 
 🎓 **Classroom mode**
-Students join the teacher's PC with the code, and send one file to everyone at once
+Students join the teacher's PC with a code, and one file goes to the whole class at once
 
 </td>
 <td width="50%">
 
 📋 **Clipboard sync**
-Copy on one device, paste on another, synced to all connected devices
+Copy something on one device and paste it on another. It syncs to everything connected
 
 </td>
 </tr>
@@ -135,20 +137,20 @@ Copy on one device, paste on another, synced to all connected devices
 <td width="50%">
 
 🏷️ **Per-device names**
-Name each phone and PC; transfers show who a file is going to or coming from
+Give each phone and PC a name, so you always see where a file is headed
 
 </td>
 <td width="50%">
 
 🔌 **Ethernet + Wi-Fi friendly**
-PC on a cable, phone on Wi-Fi, with the correct address and connection state shown
+PC on a cable and phone on Wi-Fi? The address and connection state still show up right
 
 </td>
 </tr>
 <tr>
 <td colspan="2">
 
-🚫 **No login, no account, no internet.** Everything runs on your local Wi-Fi, fully offline
+🚫 **No login, no account, no internet.** It all runs on your local Wi-Fi, fully offline
 
 </td>
 </tr>
@@ -156,13 +158,13 @@ PC on a cable, phone on Wi-Fi, with the correct address and connection state sho
 
 ## ✨ New in v64
 
-- **Multi-device**: connect several phones and PCs at the same time and choose exactly who receives each file: one device, some of them, or all at once. With a single device connected, nothing changes, with no extra clicks.
-- **PC-to-PC transfer**: nearby PCs discover each other by name on the same network. Connect with a short **6-digit code** (it rotates regularly, and approval is still required) instead of typing IP addresses.
-- **Classroom mode**: students join the teacher's PC with the code; the teacher can approve everyone at once, send one file to all students together, see who received it, and re-send to anyone who missed it. Students can be set receive-only with clipboard off, without blocking a student's own phone.
-- **Clipboard sync to all devices**: copy on one device and it appears on the others (can be switched off in Settings). Text from a phone lands in the PC Clipboard view first, and your Windows clipboard changes only when you press Copy.
-- **Per-device names**: transfers and progress show which device a file is going to or coming from.
-- **Ethernet fix**: a PC on a cable with the phone on Wi-Fi now shows the correct address and connection state.
-- **Security hardening**: malformed requests can no longer crash the app, clipboard events are hidden from unapproved devices, request-size and flood limits, and a malicious website can no longer control the PC app. The connect code is never sent over the network.
+- **Multi-device**: connect several phones and PCs at once and choose who receives each file, whether that is one device, a few, or all of them. If only one device is connected, it works exactly like before, with no extra clicks.
+- **PC-to-PC transfer**: nearby PCs find each other by name on the same network. Instead of typing IP addresses, you enter a short **6-digit code**. The code changes regularly, and the other side still has to approve you.
+- **Classroom mode**: students join the teacher's PC with the code. The teacher can approve everyone in one go, send a file to the whole class, see who got it, and re-send to anyone who missed it. Students can also be set to receive-only with clipboard off, and that still does not block a student's own phone.
+- **Clipboard sync**: copy on one device and the text shows up on the others. You can turn it off in Settings. Text coming from a phone lands in the PC Clipboard view first, and your Windows clipboard only changes when you press Copy.
+- **Per-device names**: every transfer shows which device the file is going to or coming from, so there is no guessing.
+- **Ethernet fix**: if your PC is on a cable and your phone is on Wi-Fi, the address and connection state now show correctly.
+- **Security hardening**: a malformed request can no longer crash the app, unapproved devices cannot see clipboard events, there are limits against oversized and flood requests, and a malicious website cannot control the PC app. The connect code itself is never sent over the network.
 
 ## 🧠 How it works
 
@@ -180,7 +182,7 @@ Drag & drop files on either side, with live progress, speed and size
 Files land in Downloads on the phone / the shared folder on the PC  ✓
 ```
 
-Under the hood: the PC runs a small dependency-free Node.js server (HTTP + a hand-rolled WebSocket for live progress). The phone is a native Android app whose WebView shows the same React UI the PC uses, bundled inside the APK, so it opens straight to the dashboard even before connecting.
+A quick look under the hood: the PC runs a small Node.js server with no dependencies (plain HTTP, plus a hand-written WebSocket for live progress). The Android app is native, and its WebView shows the same React UI as the PC. That UI is bundled inside the APK, so the app opens straight to the dashboard even before you connect to anything.
 
 ## ⬇️ Download: v64
 
@@ -198,7 +200,7 @@ Under the hood: the PC runs a small dependency-free Node.js server (HTTP + a han
 | 📱 **Android** | ✅ **v64** (64.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
 | 🖥️ **PC** | ✅ **v64.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
 
-OurDrop grew from a small Python prototype (v1) through a full React + Electron + native-Android rewrite (v9) to v64, with every version shaped by real on-device testing.
+OurDrop started as a small Python prototype (v1), got a full React, Electron and native Android rewrite at v9, and has been tested on real devices at every step since. This is v64.
 
 ## 🗂 What's inside
 
@@ -251,10 +253,10 @@ npm run app      # build + launch the Electron app
 
 ## ⚠️ Notes, stated honestly
 
-- OurDrop is made for **your own local network**: transfers run over plain HTTP on that network (there is no encryption), so use it on a trusted home Wi-Fi.
-- The Windows installer is **not code-signed yet**, so SmartScreen may say "Windows protected your PC". Choose **More info → Run anyway**.
-- The Android app is distributed as an APK, not through the Play Store.
-- An optional **pairing approval** for new devices exists in Settings; it is off by default.
+- OurDrop is meant for **your own local network**. Transfers run over plain HTTP on that network, with no encryption, so stick to a Wi-Fi you trust, like the one at home.
+- The Windows installer is **not code-signed yet**, so SmartScreen may pop up with "Windows protected your PC". Choose **More info**, then **Run anyway**.
+- The Android app comes as an APK file, not through the Play Store.
+- If you want, Settings has a **pairing approval** option for new devices. It is off by default.
 
 ## 🔏 Code signing policy
 
