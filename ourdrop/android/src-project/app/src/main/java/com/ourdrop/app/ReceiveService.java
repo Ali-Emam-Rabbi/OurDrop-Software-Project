@@ -1241,7 +1241,7 @@ public class ReceiveService extends Service {
             String dl = baseUrl + "/api/download/" + Uri.encode(name);
             DownloadManager.Request request = new DownloadManager.Request(Uri.parse(dl));
             request.setTitle(name);
-            request.setDescription("OurDrop — received from PC");
+            request.setDescription("OurDrop · received from PC");
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
@@ -1286,10 +1286,10 @@ public class ReceiveService extends Service {
                 : new Notification.Builder(this);
         String title, text;
         if ("wifi_off".equals(connState)) {
-            title = "OurDrop — Wi-Fi is off";
-            text = "Turn Wi-Fi on — OurDrop will reconnect by itself";
+            title = "OurDrop · Wi-Fi is off";
+            text = "Turn Wi-Fi on · OurDrop will reconnect by itself";
         } else if ("searching".equals(connState)) {
-            title = "OurDrop — looking for your PC";
+            title = "OurDrop · looking for your PC";
             text = "Will connect automatically when your PC is reachable";
         } else {
             title = "OurDrop is on";
@@ -1326,7 +1326,7 @@ public class ReceiveService extends Service {
                     ? String.format("%.1f MB", size / 1048576.0)
                     : size >= 1024 ? (size / 1024) + " KB" : size + " B";
             Notification n = b.setContentTitle("File received")
-                    .setContentText(name + " (" + sizeTxt + ") — saved to Downloads")
+                    .setContentText(name + " (" + sizeTxt + ") · saved to Downloads")
                     .setSmallIcon(R.drawable.ic_plane_white)
                     .setContentIntent(pi)
                     .setAutoCancel(true)

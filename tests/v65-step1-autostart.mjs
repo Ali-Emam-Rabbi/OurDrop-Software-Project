@@ -1,0 +1,16 @@
+import fs from "node:fs";
+import { check } from "./helpers.mjs";
+const R="OurDrop-Software-Project-65/ourdrop-app/";
+const main=fs.readFileSync(R+"electron/main.mjs","utf8");
+const app=fs.readFileSync(R+"src/App.tsx","utf8");
+const types=fs.readFileSync(R+"src/types.d.ts","utf8");
+check("S1 boot migrates stored pref to true", main.includes("if (s0.start_with_windows !== true)") && main.includes("s0.start_with_windows = true;"));
+check("S1 boot always applyAutostart(true)", main.includes("applyAutostart(true);"));
+check("S1 no default-off migration left", !main.includes("s0.start_with_windows = false"));
+check("S1 getAppSettings has no startWithWindows", !/startWithWindows:/.test(main));
+check("S1 setAppSetting cannot turn autostart off", !main.includes('key === "startWithWindows"'));
+check("S1 Settings UI has no Start with Windows option", !app.includes("Start with Windows") && !app.includes("startWithWindows"));
+check("S1 types have no startWithWindows", !types.includes("startWithWindows"));
+check("S1 tray/background minimize option kept", app.includes("Minimize to tray") && main.includes("minimizeToTray"));
+check("S1 hidden tray launch kept", main.includes('"--hidden"') && main.includes("startHidden"));
+console.log("step1 done");

@@ -59,7 +59,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Open OurDrop on the PC, then scan its QR code — or type the address shown there."
+                android:text="Open OurDrop on the PC, then scan its QR code · or type the address shown there."
                 android:textColor="#93A3BD"
                 android:textSize="13sp" />
 

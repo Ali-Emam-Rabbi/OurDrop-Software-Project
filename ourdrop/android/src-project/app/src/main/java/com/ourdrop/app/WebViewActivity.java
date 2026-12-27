@@ -101,7 +101,7 @@ public class WebViewActivity extends Activity {
     // --- auto-receive -------------------------------------------------
     // Polling + downloading live in ReceiveService (a foreground service).
     // LOCK is shared with the service, which makes "check seen/downloaded
-    // -> mark -> enqueue" atomic — a file can never download twice.
+    // -> mark -> enqueue" atomic · a file can never download twice.
     private static final Object LOCK = ReceiveService.LOCK;
 
     private String baseUrl;
@@ -845,7 +845,7 @@ public class WebViewActivity extends Activity {
         connState.setText("● Not connected");
         connState.setTextColor(0xFFF87171);
         connTitle.setText("Wi-Fi is off");
-        connSub.setText("OurDrop reaches your PC over Wi-Fi. Turn Wi-Fi back on — it will reconnect automatically.");
+        connSub.setText("OurDrop reaches your PC over Wi-Fi. Turn Wi-Fi back on · it will reconnect automatically.");
         connSpinner.setVisibility(View.GONE);
         btnRetry.setVisibility(View.GONE);
     }
@@ -868,7 +868,7 @@ public class WebViewActivity extends Activity {
         connState.setText("● Connected");
         connState.setTextColor(0xFF4ADE80);
         connTitle.setText("Connected again!");
-        connSub.setText(paired != null && !paired.isEmpty() ? "Connected to " + paired + " — ready to transfer files" : "Ready to transfer files");
+        connSub.setText(paired != null && !paired.isEmpty() ? "Connected to " + paired + " · ready to transfer files" : "Ready to transfer files");
         connSpinner.setVisibility(View.GONE);
         btnRetry.setVisibility(View.GONE);
         uiHandler.postDelayed(() -> {
@@ -1422,7 +1422,9 @@ public class WebViewActivity extends Activity {
             // (v61) and clipboard (v62) methods since.
             // v64: bumped — multi-device web UI must not be masked by
             // a v63 cached copy.
-            final int UI_GEN = 37;
+            // v65: bumped — picker/history/About UI must not be
+            // masked by a v64 cached copy.
+            final int UI_GEN = 39;
             if (prefs.getInt("ui_gen", 0) < UI_GEN) {
                 webView.clearCache(true);
                 prefs.edit().putInt("ui_gen", UI_GEN).apply();
@@ -1630,7 +1632,7 @@ public class WebViewActivity extends Activity {
             ensureUpdDlReceiver();
             Toast.makeText(this, "Downloading OurDrop update…", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
-            Toast.makeText(this, "Update download failed — check your connection and try again.",
+            Toast.makeText(this, "Update download failed · check your connection and try again.",
                     Toast.LENGTH_LONG).show();
         }
     }
@@ -1673,12 +1675,12 @@ public class WebViewActivity extends Activity {
                         } catch (Exception ignored) {
                         }
                         Toast.makeText(WebViewActivity.this,
-                                "Update download failed — please try again.",
+                                "Update download failed · please try again.",
                                 Toast.LENGTH_LONG).show();
                     }
                 } else {
                     Toast.makeText(WebViewActivity.this,
-                            "Update download failed — check your connection and try again.",
+                            "Update download failed · check your connection and try again.",
                             Toast.LENGTH_LONG).show();
                 }
             }
@@ -1740,7 +1742,7 @@ public class WebViewActivity extends Activity {
     /**
      * v56: open the system install prompt for the downloaded APK.
      * A first-time user has not yet granted Android's "allow installs
-     * from this source" permission — carry them through that system
+     * from this source" permission · carry them through that system
      * step and resume into the install prompt automatically when
      * they return (see onResume); a user who already granted it goes
      * straight to the prompt. Either way the flow stays inside the
@@ -1840,7 +1842,7 @@ public class WebViewActivity extends Activity {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE);
-            fireDlEvent(fileName, false, "Storage permission needed — grant it, then tap the download again.");
+            fireDlEvent(fileName, false, "Storage permission needed · grant it, then tap the download again.");
             return;
         }
         try {

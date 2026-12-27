@@ -1,0 +1,12 @@
+import { startInstance, client, check } from "./helpers.mjs";
+const t=await startInstance(18710); const c=client("127.0.0.1","ui","UI","pc");
+const mk=n=>Array.from({length:n},(_,i)=>({id:"pc"+i,name:"PC"+i,ip:"127.0.0.1",port:19999}));
+let r=await c.post(t.url,"/api/send-to-pc",{targets:mk(51),items:[{name:"a.bin",path:"/nonexistent/a.bin"}]});
+check("S2 send-to-pc 51 rejected max50", r.status===400 && r.json.error==="too_many_targets" && /max 50/.test(r.json.message), r.status+" "+r.body);
+r=await c.post(t.url,"/api/send-to-pc",{targets:mk(50),items:[{name:"a.bin",path:"/nonexistent/a.bin"}]});
+check("S2 send-to-pc 50 accepted started=50", r.status===200 && r.json.started===50, r.status+" "+r.body);
+r=await c.post(t.url,"/api/outbox",{targets:mk(51).map(x=>x.id),items:[{name:"a.bin",path:"/nonexistent/a.bin"}]});
+check("S2 outbox 51 rejected max50", r.status===400 && r.json.error==="too_many_targets", r.status+" "+r.body);
+r=await c.post(t.url,"/api/outbox",{targets:mk(50).map(x=>x.id),items:[{name:"a.bin",path:"/nonexistent/a.bin"}]});
+check("S2 outbox 50 passes cap (409 no receiver)", r.status===409, r.status+" "+r.body);
+await t.close(); process.exit(process.exitCode||0);

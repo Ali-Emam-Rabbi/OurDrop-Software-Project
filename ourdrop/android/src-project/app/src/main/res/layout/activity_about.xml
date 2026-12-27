@@ -27,9 +27,22 @@
             android:layout_marginTop="10dp"
             android:gravity="center"
             android:lineSpacingMultiplier="1.25"
-            android:text="OurDrop is a student-developed file-sharing application created by two students of First Capital University of Bangladesh."
+            android:text="OurDrop is a student-developed file-sharing application created by two students of First Capital University of Bangladesh. OurDrop also connects PC to PC, so you can send and receive files between multiple phones and PCs on the same network."
             android:textColor="#B9C8E2"
             android:textSize="14sp" />
+
+        <TextView android:fontFamily="@font/general_sans"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/card_bg"
+            android:gravity="center"
+            android:lineSpacingMultiplier="1.25"
+            android:padding="14dp"
+            android:text="15 or more PCs together on the same Wi-Fi or Ethernet can send and receive files with each other."
+            android:textColor="#8FE3FF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
         <TextView android:fontFamily="@font/general_sans"
             android:layout_width="wrap_content"
@@ -129,12 +142,19 @@
             android:textColor="#93A3BD"
             android:textSize="13sp" />
 
+        <Button
+            android:id="@+id/websiteBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="26dp"
+            android:text="Visit OurDrop Website" />
+
         <TextView android:fontFamily="@font/general_sans"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
             android:layout_marginTop="26dp"
-            android:text="OurDrop v64"
+            android:text="OurDrop v65"
             android:textColor="#5B6B87"
             android:textSize="12sp" />
     </LinearLayout>

@@ -1,0 +1,11 @@
+import fs from "node:fs"; import path from "node:path";
+import { startInstance, client, check } from "./helpers.mjs";
+const t=await startInstance(18860); const c=client("127.0.0.1","ui","UI","pc");
+const src=path.join(t.base,"a.bin"); fs.writeFileSync(src,Buffer.alloc(100,1));
+let r=await c.post(t.url,"/api/send-to-pc",{targets:[null,"x",42],items:[{name:"a.bin",path:src}]});
+check("HUNT null/invalid targets rejected cleanly, no crash", r.status===400, r.status+" "+r.body);
+r=await c.post(t.url,"/api/send-to-pc",{targets:[null,{id:"dead1",name:"Dead",ip:"127.0.0.1",port:19996}],items:[{name:"a.bin",path:src}]});
+check("HUNT mixed null+valid starts valid only", r.status===200 && r.json.started===1, JSON.stringify(r.json));
+const info=await c.get(t.url,"/api/info");
+check("HUNT server responsive after invalid targets", info.status===200 && info.json.version===65);
+await t.close(); process.exit(process.exitCode||0);

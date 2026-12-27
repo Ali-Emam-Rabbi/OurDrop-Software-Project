@@ -9,14 +9,14 @@
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-.deb-FCC624?style=for-the-badge&logo=linux&logoColor=black)
-![Version](https://img.shields.io/badge/Version-v64-0e7490?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-v65-0e7490?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
 <br/>
 
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-Setup-v64.exe"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_WINDOWS-Setup_v64-0e7490?style=for-the-badge" alt="Download OurDrop Setup for Windows"/></a>
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64.apk"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_THE_ANDROID_APP-v64-3DDC84?style=for-the-badge" alt="Download OurDrop for Android"/></a>
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64-linux.deb"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_LINUX-.deb_v64-FCC624?style=for-the-badge" alt="Download OurDrop for Linux"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-Setup-v65.exe"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_WINDOWS-Setup_v65-0e7490?style=for-the-badge" alt="Download OurDrop Setup for Windows"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-v65.apk"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_THE_ANDROID_APP-v65-3DDC84?style=for-the-badge" alt="Download OurDrop for Android"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-v65-linux.deb"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_LINUX-.deb_v65-FCC624?style=for-the-badge" alt="Download OurDrop for Linux"/></a>
 
 **Move files between your PCs and Android phones over your own Wi-Fi. No internet, no login, no cables, nothing uploaded anywhere.**
 
@@ -28,7 +28,7 @@
 
 OurDrop is a simple way to move files between your own devices. Send from **PC to phone**, from **phone to PC**, or straight from **PC to PC**, all over your local Wi-Fi or hotspot. No cables, no chat apps shrinking your photos, no cloud upload for a file that only needs to travel across the room.
 
-Just connect once, by QR code or a short 6-digit code, and drag and drop. Photos, videos, PDFs, ZIPs, APKs, whatever you have, with live progress, speed and size on screen. New in v64, you can connect **several phones and PCs at the same time** and choose exactly who gets each file: one device, a few of them, or everybody at once. There is a classroom mode for sending to a whole class of student PCs in one go, and clipboard sync, so text you copy on one device is ready to paste on another. Your phone keeps receiving in the background even with the app closed, and both apps can update themselves from inside.
+Just connect once, by QR code or a short 6-digit code, and drag and drop. Photos, videos, PDFs, ZIPs, APKs, whatever you have, with live progress, speed and size on screen. You can connect **several phones and PCs at the same time** and choose exactly who gets each file: one device, a few of them, or everybody at once. There is a classroom mode for sending to a whole class of student PCs in one go, and clipboard sync, so text you copy on one device is ready to paste on another. Your phone keeps receiving in the background even with the app closed, and both apps can update themselves from inside.
 
 No accounts, and nothing gets uploaded to anyone's server. Your files stay on your own network, start to finish.
 
@@ -101,7 +101,7 @@ New versions download and install from inside the app, on phone and PC alike
 <td width="50%">
 
 🖥️ **Lives in the tray**
-Sits quietly in the system tray until you need it. Starting with Windows is optional, in Settings
+Starts with your PC and sits quietly in the system tray until you need it. Do not want that? Turn it off in Windows Task Manager, under Startup apps
 
 </td>
 </tr>
@@ -156,6 +156,15 @@ PC on a cable and phone on Wi-Fi? The address and connection state still show up
 </tr>
 </table>
 
+## ✨ New in v65
+
+- **Starts with your PC**: OurDrop opens in the tray when the PC turns on, like it used to. There is no setting for it anymore. If you do not want it, turn it off in Windows Task Manager under Startup apps.
+- **Whole class in one send**: one send now reaches up to 50 devices, so a class of 40 student PCs gets the file in a single go.
+- **Easier device picker**: the send list shows the first 6 devices with a See more option. Open it up and you get search plus Phones and PCs groups, and Select all, Cancel and Send stay in view. Receive-only students are included in Select all, the way a teacher would expect.
+- **No lost files in big sends**: the send queue holds a full classroom batch, and if it ever fills up the app says so honestly instead of quietly dropping files.
+- **About, updated**: the About section now explains that 15 or more PCs on the same Wi-Fi or Ethernet can send and receive files with each other, and it links to the OurDrop website.
+- **Cleaner history**: sending 2 files to 40 students now shows 2 history entries with a simple summary like 40/40 delivered. Open one to see each student and re-send to anyone who failed.
+
 ## ✨ New in v64
 
 - **Multi-device**: connect several phones and PCs at once and choose who receives each file, whether that is one device, a few, or all of them. If only one device is connected, it works exactly like before, with no extra clicks.
@@ -184,23 +193,24 @@ Files land in Downloads on the phone / the shared folder on the PC  ✓
 
 A quick look under the hood: the PC runs a small Node.js server with no dependencies (plain HTTP, plus a hand-written WebSocket for live progress). The Android app is native, and its WebView shows the same React UI as the PC. That UI is bundled inside the APK, so the app opens straight to the dashboard even before you connect to anything.
 
-## ⬇️ Download: v64
+## ⬇️ Download: v65
 
 | Platform | File | Notes |
 |---|---|---|
-| 🪟 **Windows 10/11** | [**OurDrop-Setup-v64.exe**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-Setup-v64.exe) | Installer with Start Menu + Desktop shortcuts, starts in the tray |
-| 🤖 **Android 7.0+** | [**OurDrop-v64.apk**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64.apk) | Sideload. Android asks once to allow the install |
-| 🐧 **Linux (Debian/Ubuntu)** | [**OurDrop-v64-linux.deb**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-v64-linux.deb) | `sudo dpkg -i OurDrop-v64-linux.deb` |
-| 🗜️ **Windows (portable)** | [**OurDrop-PC-v64.zip**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v64/OurDrop-PC-v64.zip) | Unzip and run, no installation needed |
+| 🪟 **Windows 10/11** | [**OurDrop-Setup-v65.exe**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-Setup-v65.exe) | Installer with Start Menu + Desktop shortcuts, starts in the tray |
+| 🤖 **Android 7.0+** | [**OurDrop-v65.apk**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-v65.apk) | Sideload. Android asks once to allow the install |
+| 🐧 **Linux (Debian/Ubuntu)** | [**OurDrop-v65-linux.deb**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-v65-linux.deb) | `sudo dpkg -i OurDrop-v65-linux.deb` |
+
+Want a quick look first? Visit the [OurDrop website](https://aliemamrabbi-ourdrop.static.hf.space/). Found a problem, or have an idea? Email us at [ourdropcompany@gmail.com](mailto:ourdropcompany@gmail.com) and tell us what happened.
 
 ## 📦 Versions
 
 | Version | Status | Details |
 |---|---|---|
-| 📱 **Android** | ✅ **v64** (64.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
-| 🖥️ **PC** | ✅ **v64.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
+| 📱 **Android** | ✅ **v65** (65.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
+| 🖥️ **PC** | ✅ **v65.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
 
-OurDrop started as a small Python prototype (v1), got a full React, Electron and native Android rewrite at v9, and has been tested on real devices at every step since. This is v64.
+OurDrop started as a small Python prototype (v1), got a full React, Electron and native Android rewrite at v9, and has been tested on real devices at every step since. This is v65.
 
 ## 🗂 What's inside
 
@@ -225,7 +235,7 @@ OurDrop-Software-Project/
 └── README.md               · you are here
 ```
 
-> **A note on binary assets:** this Git repository holds the text source. Binary assets (the developer photos, the General Sans fonts, the app icons, the Android launcher/resource images and fonts, and the ZXing jar) travel with the **full source archive (`OurDrop-Software-Project-64-source.zip`)** shared alongside the downloads above, because they cannot be stored in this repository. Everything else regenerates from what is here: `npm run build` rebuilds `dist/`, and `build-manual.sh` re-bundles the web UI into the APK.
+> **A note on binary assets:** this Git repository holds the text source. Binary assets (the developer photos, the General Sans fonts, the app icons, the Android launcher/resource images and fonts, and the ZXing jar) travel with the **full source archive (`OurDrop-Software-Project-65-source.zip`)** shared alongside the downloads above, because they cannot be stored in this repository. Everything else regenerates from what is here: `npm run build` rebuilds `dist/`, and `build-manual.sh` re-bundles the web UI into the APK.
 
 ## 🛠 Tech stack
 

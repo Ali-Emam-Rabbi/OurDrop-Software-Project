@@ -1,4 +1,4 @@
-; OurDrop v64 — per-user Windows installer (NSIS).
+; OurDrop v65 — per-user Windows installer (NSIS).
 ; One Setup exe, like other consumer software: installs into
 ; %LOCALAPPDATA%\Programs\OurDrop, adds Start Menu + Desktop
 ; shortcuts, an uninstaller and Add/Remove Programs entries.
@@ -10,17 +10,17 @@
 ; deleted exe cannot clean it up itself.
 ;
 ; Build (makensis):
-;   makensis -DPAYLOAD=<abs path to release\OurDrop-PC-v64> ^
-;            -DOUT=<abs path to OurDrop-Setup-v64.exe> OurDrop.nsi
+;   makensis -DPAYLOAD=<abs path to release\OurDrop-PC-v65> ^
+;            -DOUT=<abs path to OurDrop-Setup-v65.exe> OurDrop.nsi
 
 Unicode True
 !include "MUI2.nsh"
 
 !ifndef PAYLOAD
-  !define PAYLOAD "..\release\OurDrop-PC-v64"
+  !define PAYLOAD "..\release\OurDrop-PC-v65"
 !endif
 !ifndef OUT
-  !define OUT "..\..\your_files\ourdrop-windows\OurDrop-Setup-v64.exe"
+  !define OUT "..\..\your_files\ourdrop-windows\OurDrop-Setup-v65.exe"
 !endif
 
 Name "OurDrop"
@@ -40,11 +40,11 @@ SetCompressorDictSize 32
 Icon "..\build\icon.ico"
 UninstallIcon "..\build\icon.ico"
 
-VIProductVersion "64.0.0.0"
+VIProductVersion "65.0.0.0"
 VIAddVersionKey "ProductName" "OurDrop"
 VIAddVersionKey "CompanyName" "Ali Emam Rabbi & Sadhin Khan"
 VIAddVersionKey "Publisher" "Ali Emam Rabbi & Sadhin Khan"
-VIAddVersionKey "FileVersion" "64.0.0"
+VIAddVersionKey "FileVersion" "65.0.0"
 VIAddVersionKey "FileDescription" "OurDrop Setup"
 VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Ali Emam Rabbi & Sadhin Khan"
 
@@ -75,7 +75,7 @@ Section "Install"
 
   WriteRegStr HKCU "Software\OurDrop" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "DisplayName" "OurDrop"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "DisplayVersion" "64.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "DisplayVersion" "65.0.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "Publisher" "Ali Emam Rabbi & Sadhin Khan"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "DisplayIcon" "$INSTDIR\OurDrop.exe"

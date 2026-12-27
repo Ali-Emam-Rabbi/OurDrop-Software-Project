@@ -42,11 +42,12 @@ export interface Peer {
   receiveOnly?: boolean;
 }
 export interface NearbyPc { id: string; name: string; ip: string; port: number; lastSeen?: number; classroom?: boolean; receiveOnly?: boolean; stale?: boolean; direction?: string }
-export interface Delivery { id?: string; targetId: string; targetName: string; name: string; path?: string; size: number; sent: number; status: string; at: number; error?: string }
+export interface Delivery { id?: string; batchId?: string | null; batchTotal?: number; targetId: string; targetName: string; name: string; path?: string; size: number; sent: number; status: string; at: number; error?: string }
+export interface DeliveryGroup { key: string; batchId?: string | null; name: string; path?: string; size: number; total: number; delivered: number; failed: number; sending: number; at: number; archived?: number }
 export interface NearbyInfo {
   ownId: string; ownName: string; code: string;
   classroom: boolean; receiveOnly: boolean; clipboardAll: boolean;
-  nearby: NearbyPc[]; linked: NearbyPc[]; pending?: NearbyPc[]; deliveries: Delivery[];
+  nearby: NearbyPc[]; linked: NearbyPc[]; pending?: NearbyPc[]; deliveries: Delivery[]; deliveryGroups?: DeliveryGroup[];
 }
 export interface HistItem {
   name: string;
@@ -55,6 +56,12 @@ export interface HistItem {
   time: number;
   loc?: string;
   verified?: boolean;
+  /** v65 grouped send: one history entry per file/batch, with a
+      delivered summary (40/40, or 38/40 with 2 failed). */
+  groupKey?: string;
+  delivered?: number;
+  failed?: number;
+  total?: number;
 }
 
 export const fmtSize = (b: number) => {
@@ -301,6 +308,17 @@ export function clearHistory() {
 export function addHistory(h: HistItem) {
   const list = loadHistory();
   list.unshift(h);
+  localStorage.setItem(HKEY, JSON.stringify(list.slice(0, 200)));
+  window.dispatchEvent(new Event("od-history"));
+}
+/** v65: update the grouped entry for a batch instead of adding one
+    history row per student (2 files x 40 students = 2 entries). */
+export function upsertHistory(h: HistItem) {
+  if (!h.groupKey) { addHistory(h); return; }
+  const list = loadHistory();
+  const i = list.findIndex((x) => x.groupKey === h.groupKey);
+  if (i >= 0) list[i] = { ...list[i], ...h };
+  else list.unshift(h);
   localStorage.setItem(HKEY, JSON.stringify(list.slice(0, 200)));
   window.dispatchEvent(new Event("od-history"));
 }
@@ -567,6 +585,22 @@ export async function fetchNearby(): Promise<NearbyInfo | null> {
     if (!r.ok) return null;
     return r.json();
   } catch { return null; }
+}
+
+/** Per-student rows for one delivery group (live + archived
+ *  failed), fetched on expand so counts and Re-send stay correct
+ *  past the nearby detail slice and past eviction. */
+export async function fetchDeliveryItems(batchId: string | null | undefined, name: string, key?: string): Promise<Delivery[]> {
+  try {
+    const q = new URLSearchParams();
+    if (batchId) q.set("batchId", batchId);
+    if (name) q.set("name", name);
+    if (key) q.set("key", key);
+    const r = await fetch("/api/delivery-items?" + q.toString(), { headers: H() });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return Array.isArray(j) ? j : [];
+  } catch { return []; }
 }
 async function postLocal(path: string, body: any): Promise<any> {
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...H() }, body: JSON.stringify(body) });

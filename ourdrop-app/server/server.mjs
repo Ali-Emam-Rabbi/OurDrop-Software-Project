@@ -1031,6 +1031,10 @@ export function startServer({
   const pendingLinksIn = new Map(); // QA11: link asked, awaiting approval here
   const pendingLinksOut = new Map(); // QA11: we asked, awaiting approval there (code kept server-side only)
   const deliveries = new Map(); // deliveryId -> {...} (QA17 unique ids)
+  // QA fix: summaries of evicted finished deliveries, keyed like
+  // deliveryGroups(), so eviction never shrinks a group total or
+  // loses its failed students (kept for expand / Re-send).
+  const deliveryArchive = new Map();
   const linkFailures = new Map(); // ip -> {count,windowStart,lockedUntil} (QA10)
   const linkSessions = new Map(); // QA2-2 PAKE session -> {...} single-use, 30s
   const linkChallenges = new Map(); // ip -> {count,windowStart} challenge rate cap
@@ -1135,6 +1139,12 @@ export function startServer({
   // all deliver, without 20 simultaneous sockets/read buffers).
   let sendActive = 0;
   const sendQueue = [];
+  // v65: queue holds a full classroom batch with room to spare
+  // (50 targets x 200 files = 10000 jobs is the largest single
+  // request the caps allow). Jobs are small closures + records;
+  // only 4 run at once, so memory/CPU stay bounded. Overflow is
+  // rejected honestly below, never silently dropped.
+  const MAX_SEND_QUEUE = 10000;
   function pumpSendQueue() {
     while (sendActive < 4 && sendQueue.length) {
       const job = sendQueue.shift();
@@ -1142,14 +1152,19 @@ export function startServer({
       job().finally(() => { sendActive--; pumpSendQueue(); });
     }
   }
-  function sendFileToPc(target, filePath, name) {
-    if (sendQueue.length >= 600) return Promise.resolve({ ok: false, error: "queue_full" }); // SEC flood
-    const rec = { id: crypto.randomUUID(), targetId: target.id, targetName: target.name, name, path: filePath, size: 0, sent: 0, status: "sending", at: Date.now(), error: "" };
+  function sendFileToPc(target, filePath, name, batch = null) {
+    if (sendQueue.length + sendActive >= MAX_SEND_QUEUE) return Promise.resolve({ ok: false, error: "queue_full" }); // v65 honest reject, caller counts it
+    // v65: batchId+batchTotal group one file sent to many devices
+    // into ONE history entry (2 files x 40 students = 2 entries).
+    const rec = { id: crypto.randomUUID(), batchId: batch?.id || null, batchTotal: batch?.total || 1, targetId: target.id, targetName: target.name, name, path: filePath, size: 0, sent: 0, status: "sending", at: Date.now(), error: "" };
     deliveries.set(rec.id, rec);
-    while (deliveries.size > 200) {
-      const oldest = [...deliveries.values()].find((d) => d.status !== "sending");
-      if (!oldest) break;
-      deliveries.delete(oldest.id);
+    // Evict oldest finished records past 5000, in one pass and only
+    // once well past the cap, so a 10000-job batch stays O(n).
+    if (deliveries.size > 6000) {
+      for (const d of deliveries.values()) {
+        if (deliveries.size <= 5000) break;
+        if (d.status !== "sending") { archiveDelivery(d); deliveries.delete(d.id); }
+      }
     }
     const push = () => emit({ type: "delivery", delivery: { ...rec } });
     push();
@@ -1157,6 +1172,66 @@ export function startServer({
       sendQueue.push(async () => { resolve(await runSendToPc(target, filePath, name, rec, push)); });
       pumpSendQueue();
     });
+  }
+  // QA fix: fold one evicted finished record into the archive.
+  // Failed records are kept whole (a group has at most 50 targets,
+  // so this stays bounded); delivered ones only as counts.
+  function archiveDelivery(d) {
+    const key = d.batchId ? d.batchId + "|" + d.name : d.id;
+    let g = deliveryArchive.get(key);
+    if (!g) {
+      g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, archived: 0, failedItems: [] };
+      deliveryArchive.set(key, g);
+    }
+    g.total++; g.archived++;
+    if (d.status === "delivered") g.delivered++;
+    else if (d.status === "failed") { g.failed++; if (g.failedItems.length < 50) g.failedItems.push({ ...d }); }
+    else g.sending++;
+    if (d.size > g.size) g.size = d.size;
+    if (d.at > g.at) g.at = d.at;
+    if (!g.path && d.path) g.path = d.path;
+    deliveryArchive.delete(key); deliveryArchive.set(key, g); // newest last
+    while (deliveryArchive.size > 1000) deliveryArchive.delete(deliveryArchive.keys().next().value);
+  }
+  // v65: per-file/batch delivery summary over ALL records (live +
+  // archived), so totals stay correct past the detail slice and
+  // past eviction. Summaries only here; per-student rows for one
+  // group come from /api/delivery-items on expand, so the nearby
+  // poll stays light even with thousands of failures.
+  function deliveryGroups() {
+    const groups = new Map();
+    for (const a of deliveryArchive.values()) {
+      groups.set(a.key, { key: a.key, batchId: a.batchId, name: a.name, path: a.path, size: a.size, total: a.total, delivered: a.delivered, failed: a.failed, sending: a.sending, at: a.at, archived: a.archived });
+    }
+    for (const d of deliveries.values()) {
+      const key = d.batchId ? d.batchId + "|" + d.name : d.id;
+      let g = groups.get(key);
+      if (!g) {
+        g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, archived: 0 };
+        groups.set(key, g);
+      }
+      g.total++;
+      if (d.status === "delivered") g.delivered++;
+      else if (d.status === "failed") g.failed++;
+      else g.sending++;
+      if (d.size > g.size) g.size = d.size;
+      if (d.at > g.at) g.at = d.at;
+      if (!g.path && d.path) g.path = d.path;
+    }
+    return [...groups.values()].sort((a, b) => b.at - a.at);
+  }
+  // Per-student rows for ONE group: live records plus archived
+  // failed records, so every failed student stays visible with
+  // Re-send even after detail eviction.
+  function deliveryItems(batchId, name, key) {
+    const match = (d) => key ? (d.batchId ? d.batchId + "|" + d.name : d.id) === key
+      : d.batchId === batchId && d.name === name;
+    const byId = new Map();
+    const archKey = key || (batchId ? batchId + "|" + name : null);
+    const arch = archKey ? deliveryArchive.get(archKey) : null;
+    if (arch) for (const d of arch.failedItems) byId.set(d.id, { ...d });
+    for (const d of deliveries.values()) if (match(d)) byId.set(d.id, { ...d });
+    return [...byId.values()].sort((a, b) => a.at - b.at).slice(0, 100);
   }
   async function runSendToPc(target, filePath, name, rec, push) {
     try {
@@ -1230,7 +1305,7 @@ export function startServer({
   // No connect code in either (QA10).
   let udpSock = null;
   function announceMsg() {
-    return Buffer.from(JSON.stringify({ app: "OurDrop", id: ownId, name: ownName(), port: server.address()?.port || port, version: 64, classroom: classroomOn(), receiveOnly: receiveOnlyOn() }));
+    return Buffer.from(JSON.stringify({ app: "OurDrop", id: ownId, name: ownName(), port: server.address()?.port || port, version: 65, classroom: classroomOn(), receiveOnly: receiveOnlyOn() }));
   }
   function broadcastUdp(msg) {
     if (!udpSock) return;
@@ -1248,7 +1323,7 @@ export function startServer({
     try { broadcastUdp(announceMsg()); } catch {}
   }
   function mdnsTxt() {
-    return { device: ownName(), app: "OurDrop", id: ownId, version: "64", classroom: classroomOn() ? "1" : "0", receiveOnly: receiveOnlyOn() ? "1" : "0" };
+    return { device: ownName(), app: "OurDrop", id: ownId, version: "65", classroom: classroomOn() ? "1" : "0", receiveOnly: receiveOnlyOn() ? "1" : "0" };
   }
   function republishMdns() {
     // QA10: rename/classroom change must reach discovery (name and
@@ -1387,8 +1462,8 @@ export function startServer({
           bootId: isLocal ? bootId : undefined,
           // v62: clipboard sync switch (shared setting, default ON).
           clipboardSync: clipboardSyncOn(),
-          // v64 multi-device
-          version: 64,
+          // v65 multi-device (leftover build field cleaned)
+          version: 65,
           ownId,
           ownName: ownName(),
           ips: isLocal ? lanIps() : undefined,
@@ -1546,7 +1621,8 @@ export function startServer({
             ...[...pendingLinksIn.values()].map((d) => ({ id: d.id, name: d.name, ip: d.ip, port: d.port, direction: "in" })),
             ...[...pendingLinksOut.values()].map((d) => ({ id: d.id, name: d.name, ip: d.ip, port: d.port, direction: "out" })),
           ],
-          deliveries: [...deliveries.values()].sort((a, b) => b.at - a.at).slice(0, 100),
+          deliveries: [...deliveries.values()].sort((a, b) => b.at - a.at).slice(0, 500),
+          deliveryGroups: deliveryGroups().slice(0, 1000),
         });
       }
       if (p === "/api/discover" && req.method === "POST") {
@@ -1732,23 +1808,51 @@ export function startServer({
       if (p === "/api/send-to-pc" && req.method === "POST") {
         if (!isLocal) return sendJson(res, { error: "local only" }, 403);
         const j = JSON.parse((await readBody(req, 1048576)).toString() || "{}");
+        // v65: dedupe duplicate targets server-side (same device id,
+        // or same ip:port when no id) so one student never gets the
+        // same file twice from one send.
+        const seenTargets = new Set();
+        const targets = (Array.isArray(j.targets) ? j.targets : []).filter((t) => t && typeof t === "object").filter((t) => {
+          const key = t && t.id ? "id:" + t.id : "addr:" + (t?.ip || "") + ":" + validPort(t?.port);
+          if (seenTargets.has(key)) return false;
+          seenTargets.add(key);
+          return true;
+        });
         // QA8: never silently drop targets/items past a cap.
-        if (Array.isArray(j.targets) && j.targets.length > 30) return sendJson(res, { error: "too_many_targets", message: "Too many devices selected (max 30)." }, 400);
+        if (targets.length > 50) return sendJson(res, { error: "too_many_targets", message: "Too many devices selected (max 50)." }, 400); // v65: 40-PC classroom in one send
         if (Array.isArray(j.items) && j.items.length > 200) return sendJson(res, { error: "too_many_files", message: "Too many files selected (max 200)." }, 400);
-        const targets = Array.isArray(j.targets) ? j.targets : [];
         const items = Array.isArray(j.items) ? j.items : [];
         if (!targets.length || !items.length) return sendJson(res, { error: "no target or file" }, 400);
+        // v65 queue honesty: if this whole batch does not fit, reject
+        // it whole with the real counts. Nothing is silently dropped
+        // and "started" never claims jobs that were not queued.
+        const jobs = targets.length * items.length;
+        const room = MAX_SEND_QUEUE - sendQueue.length - sendActive;
+        if (jobs > room) {
+          return sendJson(res, {
+            ok: false, error: "queue_full", started: 0, rejected: jobs,
+            message: `Send queue is full (${sendQueue.length + sendActive} waiting). Wait for current sends to finish, then try again.`,
+          }, 429);
+        }
+        const batchId = crypto.randomUUID();
+        let started = 0;
         for (const t of targets) {
           const target = linked.get(t.id) || nearby.get(t.id) || t;
           for (const it of items) {
-            sendFileToPc({ id: target.id, name: target.name || "PC", ip: target.ip, port: validPort(target.port) }, String(it.path || ""), safeName(it.name)).catch(() => {});
+            sendFileToPc({ id: target.id, name: target.name || "PC", ip: target.ip, port: validPort(target.port) }, String(it.path || ""), safeName(it.name), { id: batchId, total: targets.length }).catch(() => {});
+            started++;
           }
         }
-        return sendJson(res, { ok: true, started: targets.length * items.length });
+        return sendJson(res, { ok: true, started, rejected: jobs - started, batchId });
+      }
+      if (p === "/api/delivery-items" && req.method === "GET") {
+        if (!isLocal) return sendJson(res, { error: "local only" }, 403);
+        const q = new URL(req.url, "http://x").searchParams;
+        return sendJson(res, deliveryItems(q.get("batchId") || null, q.get("name") || "", q.get("key") || null));
       }
       if (p === "/api/deliveries" && req.method === "GET") {
         if (!isLocal) return sendJson(res, { error: "local only" }, 403);
-        return sendJson(res, [...deliveries.values()].sort((a, b) => b.at - a.at).slice(0, 100));
+        return sendJson(res, [...deliveries.values()].sort((a, b) => b.at - a.at).slice(0, 1000)); // v65: was 100, hid failures at 40 scale
       }
       if (p === "/api/rx-progress" && req.method === "POST") {
         // QA3: approved devices only; a "done" report only completes
@@ -1906,7 +2010,9 @@ export function startServer({
       if (p === "/api/outbox" && req.method === "POST") {
         if (!isLocal) return sendJson(res, { error: "local only" }, 403);
         const j = JSON.parse((await readBody(req, 1048576)).toString() || "{}");
-        if (Array.isArray(j.targets) && j.targets.length > 30) return sendJson(res, { error: "too_many_targets", message: "Too many devices selected (max 30)." }, 400);
+        // v65: duplicate target ids count once toward the cap
+        // (the offer itself already dedupes via Set below).
+        if (Array.isArray(j.targets) && new Set(j.targets.map((t) => String(t).trim())).size > 50) return sendJson(res, { error: "too_many_targets", message: "Too many devices selected (max 50)." }, 400); // v65: 40-PC classroom in one send
         if (Array.isArray(j.items) && j.items.length > 200) return sendJson(res, { error: "too_many_files", message: "Too many files selected (max 200)." }, 400);
         if (outbox.size >= 500) return sendJson(res, { error: "too_many_offers" }, 429); // SEC flood
         // QA2-5: absent targets = legacy broadcast offer; present

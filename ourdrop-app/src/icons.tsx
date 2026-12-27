@@ -51,6 +51,14 @@ const P: Record<string, React.ReactNode> = {
       <path d="M18.5 18H21" />
     </>
   ),
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18" />
+      <path d="M12 3a13.5 13.5 0 0 1 0 18" />
+      <path d="M12 3a13.5 13.5 0 0 0 0 18" />
+    </>
+  ),
   wifi: (
     <>
       <path d="M2.5 9a15 15 0 0 1 19 0" />

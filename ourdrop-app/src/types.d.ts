@@ -10,7 +10,7 @@ declare global {
       getSettings: () => Promise<{ folder: string; shared_dir: string | null }>;
       openFolder: () => Promise<void>;
       showInFolder: (name: string) => Promise<void>;
-      getAppSettings: () => Promise<{ minimizeToTray: boolean; startWithWindows: boolean }>;
+      getAppSettings: () => Promise<{ minimizeToTray: boolean }>;
       setAppSetting: (key: string, value: boolean) => Promise<void>;
       previewFile: (name: string) => Promise<string>;
       onUpdateAvailable?: (cb: (info: { name: string; notes: string; current: string }) => void) => void;

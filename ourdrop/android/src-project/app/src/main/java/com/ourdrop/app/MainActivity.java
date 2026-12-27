@@ -137,13 +137,13 @@ public class MainActivity extends Activity {
         });
         finder.start();
         if (!finder.isRunning() && tvDiscovery != null) {
-            tvDiscovery.setText("Auto-discovery is unavailable here — use the QR code or type the address.");
+            tvDiscovery.setText("Auto-discovery is unavailable here · use the QR code or type the address.");
         }
     }
 
     private void addFound(String serviceName, String displayName, String addr) {
         if (discoveryList == null) return;
-        if (tvDiscovery != null) tvDiscovery.setText("Tap your PC to connect — no typing needed:");
+        if (tvDiscovery != null) tvDiscovery.setText("Tap your PC to connect · no typing needed:");
         Button existing = foundButtons.get(serviceName);
         if (existing != null) {
             existing.setText(displayName + "  •  " + addr);

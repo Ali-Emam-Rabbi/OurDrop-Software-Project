@@ -1,0 +1,12 @@
+import fs from "node:fs"; import { check } from "./helpers.mjs";
+const app=fs.readFileSync("OurDrop-Software-Project-65/ourdrop-app/src/App.tsx","utf8");
+const about=app.slice(app.indexOf("function AboutView"), app.indexOf("function SettingsView"));
+check("S12 existing About text kept verbatim", about.includes("is a simple, fast, and secure Wi-Fi-based file-sharing") && about.includes("Built by two Computer Science") && about.includes("Share Freely. Connect Seamlessly."));
+check("S12 PC to PC + multiple phones and PCs sentence", about.includes("connects PC to PC, so you can send and receive files") && about.includes("between multiple phones and PCs"));
+check("S12 highlighted 15+ PCs Wi-Fi/Ethernet sentence", about.includes('className="aboutHighlight"') && about.includes("15 or more PCs together on the same Wi-Fi or Ethernet can send and receive files"));
+check("S13 other apps/projects removed", !about.includes("Zynox") && !about.includes("Artistre") && !about.includes("Breast") && !app.includes("const PROJECTS") && !about.includes("Our Projects"));
+check("S13 website option with exact URL", about.includes("https://aliemamrabbi-ourdrop.static.hf.space/") && about.includes("Visit OurDrop Website"));
+check("S13 developers kept", about.includes("Meet the Developers") && app.includes("Ali Emam Rabbi") && app.includes("Sadhin Khan"));
+check("S12/13 About text no em dash", !about.includes("—"));
+check("S13 project images removed from public", !fs.existsSync("OurDrop-Software-Project-65/ourdrop-app/public/project-zynox.png"));
+console.log("step12-13 done");

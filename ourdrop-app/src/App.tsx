@@ -5,11 +5,11 @@ import { Icon, Logo, HeroScene, FileTypeIcon, BrandIcon } from "./icons";
 import {
   FileItem, Info, Peer, HistItem, Approvals, ClipItem, fmtSize, fetchInfo, fetchFiles, fetchPeers,
   fetchClipboard, postClipboard, deleteClipboardItem, clearClipboard, setClipboardSync,
-  deleteFile, deleteAllFiles, loadHistory, addHistory, clearHistory, loadDisplayName, saveDisplayName, ChunkedUpload,
+  deleteFile, deleteAllFiles, loadHistory, addHistory, upsertHistory, clearHistory, loadDisplayName, saveDisplayName, ChunkedUpload,
   OutboxUpload, connectWs, fetchApprovals, postSharedName,
   approveIp, setRequireApproval, cancelRxDownload,
   NearbyInfo, Delivery, fetchNearby, connectByCode, discoverPcs, refreshCode,
-  setClassroom, setClipboardAll, approveAll, sendToPc,
+  setClassroom, setClipboardAll, approveAll, sendToPc, fetchDeliveryItems,
   deviceName, setDeviceName,
 } from "./api";
 
@@ -27,7 +27,7 @@ interface IncomingBatch {
 }
 /** One phone-download row (v48): the PC mirror (WS rx-progress) or the
  *  phone's own list. status: downloading | paused | interrupted |
- *  failed | cancelled — interrupted means the reports stopped, NOT
+ *  failed | cancelled · interrupted means the reports stopped, NOT
  *  that bytes are still moving. */
 interface RxItem {
   deviceKey?: string;
@@ -39,7 +39,7 @@ interface RxItem {
 }
 const isDesktopApp = () => !!window.odDesktop;
 const bridge = () => window.OurDropAndroid;
-// Open an external link in the device's default browser — the
+// Open an external link in the device's default browser · the
 // Android bridge on the phone, the Electron main on PC (both
 // validate/open natively); a plain new tab as a last resort.
 const openLink = (url: string) => {
@@ -86,7 +86,7 @@ interface QItem {
    *  location (no copy); delivered flips when the phone has it. */
   offered?: boolean;
   delivered?: boolean;
-  /** v61: shared into OurDrop from another app's Share menu — the
+  /** v61: shared into OurDrop from another app's Share menu · the
    *  native token to acknowledge once sent (or cancelled). */
   shareToken?: string;
   /** v61: a shared file queued before a PC session existed; it
@@ -103,7 +103,7 @@ export default function App() {
   const [view, setView] = useState<View>("home");
   // Desktop startup intro: the splash identity plays as an overlay
   // over the already-mounted dashboard and leaves with a soft fade +
-  // scale — never a separate window or screen swap. The phone keeps
+  // scale · never a separate window or screen swap. The phone keeps
   // its own native splash, so this is desktop-only.
   const [intro, setIntro] = useState<"show" | "leaving" | "done">(() => (isDesktopApp() ? "show" : "done"));
   useEffect(() => {
@@ -133,12 +133,12 @@ export default function App() {
     });
   }, []);
   // In-app update popup (v42): the update CHECK still lives in the
-  // Electron main (PC) / Android shell (phone) exactly as before —
+  // Electron main (PC) / Android shell (phone) exactly as before ·
   // only the presentation moved into the app so both platforms show
   // the same designed popup instead of native dialogs.
   const [upd, setUpd] = useState<{ name: string; notes: string; current: string; apk?: string } | null>(null);
   // v56 (PC only): the update download itself now runs inside the
-  // app — Electron main downloads the Setup and reports progress
+  // app · Electron main downloads the Setup and reports progress
   // here; the popup stays open showing it instead of closing into a
   // browser trip. Phone downloads stay native (DownloadManager), so
   // this state is only ever driven on desktop.
@@ -211,7 +211,7 @@ export default function App() {
   }, []);
   // ---- Shared display name (PC ⇄ phone) ----
   // ONE name for the pair, held by the PC server; localStorage is only
-  // a launch-time cache. Latest timestamp wins — the server arbitrates
+  // a launch-time cache. Latest timestamp wins · the server arbitrates
   // simultaneous edits and broadcasts the winner over the socket, so
   // both UIs converge on the same name in real time.
   const nameTsRef = useRef<number>(Number(localStorage.getItem("od_display_name_ts") || 0));
@@ -228,7 +228,7 @@ export default function App() {
       applySharedName(n, ts); // this UI updates instantly
       postSharedName(n, ts)
         .then((r) => {
-          if (!r.ok) applySharedName(r.name, r.ts); // lost a race — converge
+          if (!r.ok) applySharedName(r.name, r.ts); // lost a race · converge
         })
         .catch(() => {});
     },
@@ -243,7 +243,11 @@ export default function App() {
   const [clipEnabled, setClipEnabled] = useState(true);
   const [clipAll, setClipAll] = useState(true);
   const [nearby, setNearby] = useState<NearbyInfo | null>(null);
-  const [picker, setPicker] = useState<null | { selected: Set<string> }>(null);
+  const [picker, setPicker] = useState<null | { selected: Set<string>; known: Set<string>; deselected: Set<string>; expanded: boolean; query: string }>(null);
+  // v65 grouped deliveries: count each terminal delivery once per
+  // batch/file so history shows 2 entries for 2 files x 40 students.
+  const deliverySeenRef = useRef<Set<string>>(new Set());
+  const deliveryCountRef = useRef<Map<string, { delivered: number; failed: number }>>(new Map());
   const [rxItems, setRxItems] = useState<RxItem[]>([]);
   const [incoming, setIncoming] = useState<IncomingBatch | null>(null);
   /** Phone-only: a burst of auto-received files, grouped into ONE
@@ -258,14 +262,14 @@ export default function App() {
     .map((l) => ({ id: l.id, name: l.name, kind: "pc", ip: l.ip, port: l.port, receiveOnly: !!l.receiveOnly, classroom: !!l.classroom }));
   const peerTargets = peers
     // QA26: unapproved peers are not sendable; the same PC seen as
-    // peer+linked (different ids, same ip+kind) appears once —
+    // peer+linked (different ids, same ip+kind) appears once ·
     // the linked entry wins (it carries the real port/labels).
     .filter((p) => (p.state === "active" || (p.state == null && p.ago <= 45)) && p.approved !== false)
     .filter((p) => !linkedTargets.some((t) => t.ip === p.ip && t.kind === (p.kind || "phone")))
     .map((p) => ({ id: p.id || p.ip, name: p.name || "Android device", kind: p.kind || "phone", ip: p.ip, port: 8765, receiveOnly: !!p.receiveOnly, classroom: !!p.classroom }))
     // v64 dup-fix (belt & braces with the server merge): one
     // physical device can briefly appear as a generic IP entry
-    // plus its real id entry — same ip+kind shows once, the real
+    // plus its real id entry · same ip+kind shows once, the real
     // name/id wins. Two id-carrying devices at one IP stay apart.
     .filter((t, i, all) => {
       const dup = all.findIndex((o) => o !== t && o.ip === t.ip && o.kind === t.kind && (o.id === o.ip || t.id === t.ip));
@@ -281,6 +285,22 @@ export default function App() {
   useEffect(() => {
     hasReceiverRef.current = hasReceiver;
   }, [hasReceiver]);
+  // QA fix: a device that joins while the picker is open follows
+  // the default selection (selected, receive-only included),
+  // unless the user manually deselected that same device.
+  const sendTargetIds = sendTargets.map((t) => t.id).join(",");
+  useEffect(() => {
+    if (!picker) return;
+    const fresh = sendTargetIds ? sendTargetIds.split(",").filter((id) => !picker.known.has(id)) : [];
+    if (!fresh.length) return;
+    const known = new Set(picker.known);
+    const selected = new Set(picker.selected);
+    for (const id of fresh) {
+      known.add(id);
+      if (!picker.deselected.has(id)) selected.add(id);
+    }
+    setPicker({ ...picker, known, selected });
+  }, [picker, sendTargetIds]);
   const NO_RECEIVER_MSG = "Connect your mobile device first.";
   // v54 (phone only): the dashboard opens without a PC session.
   // "Offline" = the Android shell is present, at least one refresh
@@ -385,13 +405,13 @@ export default function App() {
             const item = r.item;
             setClipItems((prev) => [item, ...prev.filter((i) => i.id !== item.id)].slice(0, 20));
           }
-          showToast("Sent — it is in the PC's Clipboard view");
+          showToast("Sent · it is in the PC's Clipboard view");
           return true;
         }
-        showToast(r.error === "clipboard_disabled" ? "Clipboard sync is off" : "Could not send — check the connection");
+        showToast(r.error === "clipboard_disabled" ? "Clipboard sync is off" : "Could not send · check the connection");
         return false;
       } catch {
-        showToast("Could not send — check the connection");
+        showToast("Could not send · check the connection");
         return false;
       }
     },
@@ -403,7 +423,7 @@ export default function App() {
     async (id: string) => {
       setClipItems((prev) => prev.filter((i) => i.id !== id));
       if (!(await deleteClipboardItem(id))) {
-        showToast("Could not remove — check the connection");
+        showToast("Could not remove · check the connection");
         refresh();
       }
     },
@@ -413,7 +433,7 @@ export default function App() {
     setClipItems([]);
     if (await clearClipboard()) showToast("Clipboard history cleared");
     else {
-      showToast("Could not clear — check the connection");
+      showToast("Could not clear · check the connection");
       refresh();
     }
   }, [refresh, showToast]);
@@ -425,7 +445,7 @@ export default function App() {
         setClipEnabled(enabled);
         showToast(enabled ? "Clipboard sync on" : "Clipboard sync off");
       } catch {
-        showToast("Could not change clipboard sync — check the connection");
+        showToast("Could not change clipboard sync · check the connection");
       }
       refresh();
     },
@@ -460,7 +480,7 @@ export default function App() {
   }, [theme, themePref]);
 
   // v47: publish the window's focus state for the decorative-motion
-  // freeze — styles.css pauses every CSS animation while
+  // freeze · styles.css pauses every CSS animation while
   // html[data-focused="false"], and the typewriters below check
   // document.hasFocus() before advancing. (The plasma canvas has its
   // own gate since v46.) Functional timers are never gated.
@@ -482,7 +502,7 @@ export default function App() {
     refresh();
     const t = window.setInterval(() => {
       // v43: no UI polling while the window is hidden (e.g. in the
-      // tray) — WebSocket events keep arriving regardless, and the
+      // tray) · WebSocket events keep arriving regardless, and the
       // visibility listener below refreshes the moment it returns.
       if (!document.hidden) refresh();
     }, 4000);
@@ -504,7 +524,7 @@ export default function App() {
     };
     window.__odUpdate = (info) => {
       // v52: tolerate the pre-v52 Android shell, which dispatched the
-      // payload as a JSON string instead of an object — parse it here
+      // payload as a JSON string instead of an object · parse it here
       // so a new PC build also heals phones still running the old APK
       // (their popup showed blank versions and a dead Download button).
       let updInfo: any = info;
@@ -542,7 +562,7 @@ export default function App() {
     };
     window.__odReceived = (name: string) => {
       addHistory({ name, size: 0, dir: "received", time: Date.now(), loc: "Downloads (phone)" });
-      // Group a burst of arrivals into a single in-app indicator —
+      // Group a burst of arrivals into a single in-app indicator ·
       // no per-file toast, and nothing is shown outside the app.
       setRxBurst((b) => ({ count: (Date.now() - b.at < 8000 ? b.count : 0) + 1, name, at: Date.now() }));
       refresh();
@@ -558,18 +578,35 @@ export default function App() {
         if (e.type === "clipboard-all") setClipAll(e.enabled !== false);
         if (e.type === "delivery" && e.delivery) {
           setNearby((prev) => prev ? { ...prev, deliveries: [e.delivery as Delivery, ...prev.deliveries.filter((d) => e.delivery.id ? d.id !== e.delivery.id : !(d.targetId === e.delivery.targetId && d.name === e.delivery.name))] } : prev);
-          if (e.delivery.status === "delivered") {
-            addHistory({ name: e.delivery.name, size: e.delivery.size, dir: "sent", time: Date.now(), verified: true });
-            showToast(`Delivered to ${e.delivery.targetName}`);
+          const d = e.delivery as Delivery;
+          if ((d.status === "delivered" || d.status === "failed") && d.id && !deliverySeenRef.current.has(d.id)) {
+            deliverySeenRef.current.add(d.id);
+            const total = d.batchTotal || 1;
+            const groupKey = d.batchId ? d.batchId + "|" + d.name : d.id;
+            const counts = deliveryCountRef.current.get(groupKey) || { delivered: 0, failed: 0 };
+            if (d.status === "delivered") counts.delivered++; else counts.failed++;
+            deliveryCountRef.current.set(groupKey, counts);
+            upsertHistory({
+              name: d.name, size: d.size, dir: "sent", time: Date.now(),
+              verified: counts.delivered > 0, groupKey,
+              delivered: counts.delivered, failed: counts.failed, total,
+            });
+            if (total <= 1) {
+              if (d.status === "delivered") showToast(`Delivered to ${d.targetName}`);
+              else showToast(`Could not send to ${d.targetName}: ${d.error || "failed"}`);
+            } else if (counts.delivered + counts.failed >= total) {
+              showToast(counts.failed
+                ? `${d.name}: ${counts.delivered}/${total} delivered, ${counts.failed} failed`
+                : `${d.name}: ${counts.delivered}/${total} delivered`);
+            }
           }
-          if (e.delivery.status === "failed") showToast(`Could not send to ${e.delivery.targetName} — ${e.delivery.error || "failed"}`);
         }
         if (e.type === "linked" || e.type === "classroom" || e.type === "code-changed") refresh();
         if (e.type === "clipboard-delete" && e.id) setClipItems((prev) => prev.filter((i) => i.id !== e.id));
         if (e.type === "clipboard-clear") setClipItems([]);
         if (e.type === "files-changed") refresh();
         if (e.type === "outbox-delivered") {
-          // The phone finished downloading an offered file — flip its
+          // The phone finished downloading an offered file · flip its
           // send-panel row to "Received by phone".
           let hit = false;
           for (const i of qRef.current.items) {
@@ -590,7 +627,7 @@ export default function App() {
           refresh();
         }
         if (e.type === "peer-unresponsive") {
-          // The server suspects this device is gone — flip the UI to
+          // The server suspects this device is gone · flip the UI to
           // disconnected immediately instead of waiting for a poll.
           setPeers((prev) => prev.map((p) => (p.ip === e.ip || (p.id && p.id === e.key) ? { ...p, state: "unresponsive" } : p)));
         }
@@ -608,7 +645,7 @@ export default function App() {
         }
         if (e.type === "received" && isDesktopApp()) refresh();
         if (e.type === "rx-progress") {
-          // QA23: merge per device — one phone's report must not
+          // QA23: merge per device · one phone's report must not
           // wipe another phone's rows.
           const key = e.id || e.ip || e.name || "device";
           setRxItems((prev) => [
@@ -714,7 +751,7 @@ export default function App() {
     const q = qRef.current;
     if (q.running) return;
     // Only "wait" items start. A paused item must STAY paused until the
-    // user resumes it (resumeItem flips it back to "wait") — picking
+    // user resumes it (resumeItem flips it back to "wait") · picking
     // "paused" here made Pause restart itself instantly.
     const item = q.items.find((i) => i.state === "wait");
     if (!item) {
@@ -756,10 +793,10 @@ export default function App() {
         showToast("The PC must approve this device first");
       } else if (String(err?.message) === "interrupted") {
         item.state = "error";
-        item.error = "Interrupted — connection lost. Retry resumes from where it stopped.";
+        item.error = "Interrupted · connection lost. Retry resumes from where it stopped.";
       } else {
         item.state = "error";
-        item.error = "Upload failed — check the connection";
+        item.error = "Upload failed · check the connection";
       }
     }
     q.running = false;
@@ -769,7 +806,7 @@ export default function App() {
 
   const doSend = useCallback((items: StageItem[], selected: typeof sendTargets) => {
     const desktop = isDesktopApp();
-    // QA21: never send with an empty (stale) selection on desktop —
+    // QA21: never send with an empty (stale) selection on desktop ·
     // that used to fall through to a legacy broadcast to everyone.
     if (desktop && !selected.length) {
       showToast("Select a device first");
@@ -783,7 +820,7 @@ export default function App() {
     const pathless = withPath.filter((x) => !x.path);
     if (pcTargets.length && pathItems.length) {
       sendToPc(pcTargets as any, pathItems.map((x) => ({ name: x.s.name, path: x.path })))
-        .then((r) => { if (!r.ok) showToast(r.message || r.error || "Could not start PC send"); refresh(); })
+        .then((r) => { if (!r.ok || r.rejected) showToast(r.message || `Started ${r.started || 0}, could not start ${r.rejected || 0}`); refresh(); })
         .catch(() => showToast("Could not start PC send"));
       showToast(`Sending to ${pcTargets.map((t) => t.name).join(", ")}…`);
     }
@@ -793,8 +830,8 @@ export default function App() {
     // phones only and the toast says the PC missed it.
     if (desktop && pcTargets.length && pathless.length) {
       showToast(phoneTargets.length
-        ? `${pathless.length} file(s) without a path went to phones only — PC target(s) did not get them`
-        : "That file has no path, so it cannot be sent to a PC — pick it with the file picker instead");
+        ? `${pathless.length} file(s) without a path went to phones only, PC target(s) did not get them`
+        : "That file has no path, so it cannot be sent to a PC. Pick it with the file picker instead");
     }
     const queue: { s: StageItem; path: string }[] = [];
     if (!desktop) queue.push(...withPath);
@@ -836,8 +873,10 @@ export default function App() {
     // v64: with 2+ devices the user picks who receives (one, some,
     // or all). One device keeps the exact old no-extra-click flow.
     if (isDesktopApp() && sendTargets.length > 1) {
-      // QA29: a receive-only teacher PC is not selected by default.
-      setPicker({ selected: new Set(sendTargets.filter((t) => !t.receiveOnly).map((t) => t.id)) });
+      // v65 (Ali): receive-only students ARE selected by default
+      // and by Select all. Receive-only means they cannot send;
+      // the teacher sending TO them must include them.
+      setPicker({ selected: new Set(sendTargets.map((t) => t.id)), known: new Set(sendTargets.map((t) => t.id)), deselected: new Set(), expanded: false, query: "" });
       return;
     }
     const items = staged;
@@ -850,7 +889,7 @@ export default function App() {
   // each one in through the shell's /__odshare/ bridge and queue it
   // like any phone pick. With no PC session yet it queues as
   // "waiting" and starts by itself once a receiver connects (the
-  // effect below) — sharing never dead-ends on a connect prompt.
+  // effect below) · sharing never dead-ends on a connect prompt.
   const sharedSeen = useRef<Set<string>>(new Set());
   const drainSharedFiles = useCallback(async () => {
     const b = bridge();
@@ -937,7 +976,7 @@ export default function App() {
     for (const i of q.items) {
       if (i.state === "active" || i.state === "paused" || i.state === "wait") await i.up.cancel();
       // An offered file is still "being sent" until the phone takes
-      // it — Cancel all withdraws those offers too.
+      // it · Cancel all withdraws those offers too.
       else if (i.state === "done" && i.offered && !i.delivered) await i.up.cancel();
     }
     for (const i of q.items) {
@@ -959,13 +998,13 @@ export default function App() {
     const dropped = Array.from(e.dataTransfer.files || []);
     if (!dropped.length) return;
     // Dropped files upload through the chunked queue (progress panel,
-    // pause/resume, SHA-256 verify) — on desktop too, where a dropped
+    // pause/resume, SHA-256 verify) · on desktop too, where a dropped
     // File is disk-backed. Only native-dialog picks arrive as paths.
     stageFiles(dropped);
   };
 
   const sending = qRef.current.items.some((i) => ["active", "wait", "paused", "waiting"].includes(i.state));
-  // On the PC, outgoing offers are managed in the Send panel — the
+  // On the PC, outgoing offers are managed in the Send panel · the
   // shared-folder lists show only files this PC actually holds. On the
   // phone the same lists ARE the incoming view, offers included.
   const sharedOnly = isDesktopApp() ? files.filter((f) => !f.outbox) : files;
@@ -991,7 +1030,7 @@ export default function App() {
       className={"shell" + (sideOpen ? "" : " sideClosed")}
       onDragOver={(e) => {
         // Only a REAL file drag (from Explorer/Finder) arms the drop
-        // overlay — dragged UI text or images must never trigger it.
+        // overlay · dragged UI text or images must never trigger it.
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setDragOver(true);
@@ -1065,7 +1104,7 @@ export default function App() {
         {!connUp && (
           <div className="connBanner off">
             <Icon name="wifi" size={18} />
-            <span className="grow">Connection lost — check that both devices are on the same Wi-Fi. Your transfers are saved and can resume.</span>
+            <span className="grow">Connection lost · check that both devices are on the same Wi-Fi. Your transfers are saved and can resume.</span>
             <button className="pill" onClick={() => { lastOk.current = Date.now(); refresh(); }}>
               <Icon name="refresh" size={14} /> Reconnect
             </button>
@@ -1074,7 +1113,7 @@ export default function App() {
         {connUp && waitingApproval && (
           <div className="connBanner wait">
             <Icon name="shield" size={18} />
-            <span className="grow">This device is not approved yet. Ask the PC owner to approve it in OurDrop — transfers unlock right away.</span>
+            <span className="grow">This device is not approved yet. Ask the PC owner to approve it in OurDrop · transfers unlock right away.</span>
           </div>
         )}
         {isDesktopApp() && approvals && approvals.required && approvals.pending.length > 0 && (
@@ -1170,7 +1209,7 @@ export default function App() {
                             : `Deleted ${r.deleted} file(s) from the shared folder`
                         );
                       } catch {
-                        showToast("Delete All failed — please try again");
+                        showToast("Delete All failed · please try again");
                       }
                       refresh();
                     }}
@@ -1182,7 +1221,7 @@ export default function App() {
             {view === "receive" && (
               <ReceiveView info={info} files={sharedOnly} onChanged={refresh} showToast={showToast} rxItems={rxItems} localRx={localRx} incoming={incoming} />
             )}
-            {view === "history" && <HistoryView history={history} info={info} showToast={showToast} />}
+            {view === "history" && <HistoryView history={history} info={info} showToast={showToast} nearby={nearby} refresh={refresh} />}
             {view === "clipboard" && (
               <ClipboardView items={clipItems} enabled={clipEnabled} onCopy={copyClipText} onSend={sendClipText} onDelete={deleteClipItem} onClearAll={clearClipHistory} />
             )}
@@ -1190,7 +1229,7 @@ export default function App() {
               <DevicesView info={info} peers={peers} files={files} qr={qr} approvals={approvals} refresh={refresh} showToast={showToast} nearby={nearby} />
             )}
             {view === "settings" && (
-              <SettingsView theme={themePref} setTheme={setThemePref} info={info} refresh={refresh} showToast={showToast} displayName={displayName} onNameSave={changeDisplayName} updCheck={updCheck} onCheckUpdates={startCheckUpdates} clipEnabled={clipEnabled} onClipToggle={toggleClipSync} clipAll={clipAll} onClipAllToggle={async (on: boolean) => { const prev = clipAll; setClipAll(on); try { const r = await setClipboardAll(on); if (!r.ok) throw new Error(r.error || "failed"); showToast(on ? "Phone copy now goes to all phones" : "Phone copy stays with the paired PC only"); } catch { setClipAll(prev); showToast("Could not change that setting — check the connection"); } refresh(); }} />
+              <SettingsView theme={themePref} setTheme={setThemePref} info={info} refresh={refresh} showToast={showToast} displayName={displayName} onNameSave={changeDisplayName} updCheck={updCheck} onCheckUpdates={startCheckUpdates} clipEnabled={clipEnabled} onClipToggle={toggleClipSync} clipAll={clipAll} onClipAllToggle={async (on: boolean) => { const prev = clipAll; setClipAll(on); try { const r = await setClipboardAll(on); if (!r.ok) throw new Error(r.error || "failed"); showToast(on ? "Phone copy now goes to all phones" : "Phone copy stays with the paired PC only"); } catch { setClipAll(prev); showToast("Could not change that setting · check the connection"); } refresh(); }} />
             )}
             {view === "about" && <AboutView />}
           </motion.div>
@@ -1299,30 +1338,68 @@ export default function App() {
           </span>
         </button>
       )}
-      {picker && (
+      {picker && (() => {
+        const q = picker.query.trim().toLowerCase();
+        const matches = (t: (typeof sendTargets)[number]) =>
+          !q || t.name.toLowerCase().includes(q) || t.ip.includes(q) || (t.kind === "pc" ? "pc" : "phone").includes(q);
+        const phones = sendTargets.filter((t) => t.kind !== "pc" && matches(t));
+        const pcs = sendTargets.filter((t) => t.kind === "pc" && matches(t));
+        const row = (t: (typeof sendTargets)[number]) => {
+          const on = picker.selected.has(t.id);
+          return (
+            <div key={t.id} className="rowcard pickerRow" style={{ cursor: "pointer" }} onClick={() => {
+              const next = new Set(picker.selected);
+              const deselected = new Set(picker.deselected);
+              if (on) { next.delete(t.id); deselected.add(t.id); }
+              else { next.add(t.id); deselected.delete(t.id); }
+              setPicker({ ...picker, selected: next, deselected });
+            }}>
+              <span className="pickerIcon"><Icon name={t.kind === "pc" ? "monitor" : "phone"} size={20} /></span>
+              <div className="grow">
+                <div className="t">{t.name}</div>
+                <div className="s">{t.kind === "pc" ? "PC" : "Phone"} · {t.ip}{t.receiveOnly ? " · Receive only (classroom)" : ""}</div>
+              </div>
+              {on && <span className="checkDot"><Icon name="check" size={14} /></span>}
+            </div>
+          );
+        };
+        return (
         <div className="modalWrap" onClick={() => setPicker(null)}>
-          <div className="modalCard" onClick={(e) => e.stopPropagation()}>
+          <div className="modalCard pickerCard" onClick={(e) => e.stopPropagation()}>
             <div className="modalTitle">Send to…</div>
-            <div className="modalMsg">Choose which device(s) receive {staged.length} file{staged.length === 1 ? "" : "s"}.</div>
-            {sendTargets.map((t) => {
-              const on = picker.selected.has(t.id);
-              return (
-                <div key={t.id} className="rowcard" style={{ marginTop: 8, cursor: "pointer" }} onClick={() => {
-                  const next = new Set(picker.selected);
-                  if (on) next.delete(t.id); else next.add(t.id);
-                  setPicker({ selected: next });
-                }}>
-                  <span className="fic"><Icon name={t.kind === "pc" ? "monitor" : "phone"} size={18} /></span>
-                  <div className="grow">
-                    <div className="t">{t.name}</div>
-                    <div className="s">{t.kind === "pc" ? "PC" : "Phone"} — {t.ip}{t.receiveOnly ? " — Receive only (classroom)" : ""}</div>
-                  </div>
-                  {on && <span className="checkDot"><Icon name="check" size={14} /></span>}
-                </div>
-              );
-            })}
-            <div className="modalBtns" style={{ marginTop: 14 }}>
-              <button className="btn ghost sm" onClick={() => setPicker({ selected: new Set(sendTargets.filter((t) => !t.receiveOnly).map((t) => t.id)) })}>Select all</button>
+            <div className="modalMsg">Choose which device(s) receive {staged.length} file{staged.length === 1 ? "" : "s"}. {sendTargets.filter((t) => picker.selected.has(t.id)).length} selected.</div>
+            {picker.expanded && (
+              <input
+                className="modalInput pickerSearch"
+                placeholder="Search devices"
+                value={picker.query}
+                onChange={(e) => setPicker({ ...picker, query: e.target.value })}
+              />
+            )}
+            <div className="pickerList">
+              {!picker.expanded && sendTargets.slice(0, 6).map(row)}
+              {picker.expanded && (
+                <>
+                  {phones.length > 0 && <div className="caps pickerGroup">Phones ({phones.length})</div>}
+                  {phones.map(row)}
+                  {pcs.length > 0 && <div className="caps pickerGroup">PCs ({pcs.length})</div>}
+                  {pcs.map(row)}
+                  {phones.length === 0 && pcs.length === 0 && <div className="empty">No device matches your search.</div>}
+                </>
+              )}
+            </div>
+            {!picker.expanded && sendTargets.length > 6 && (
+              <button className="btn ghost sm pickerMore" onClick={() => setPicker({ ...picker, expanded: true })}>
+                See more ({sendTargets.length - 6} more)
+              </button>
+            )}
+            {picker.expanded && sendTargets.length > 6 && (
+              <button className="btn ghost sm pickerMore" onClick={() => setPicker({ ...picker, expanded: false, query: "" })}>
+                Show less
+              </button>
+            )}
+            <div className="modalBtns pickerBtns">
+              <button className="btn ghost sm" onClick={() => setPicker({ ...picker, selected: new Set(sendTargets.map((t) => t.id)), known: new Set(sendTargets.map((t) => t.id)), deselected: new Set() })}>Select all</button>
               <button className="btn ghost sm" onClick={() => setPicker(null)}>Cancel</button>
               <button className="btn send sm" disabled={!sendTargets.some((t) => picker.selected.has(t.id))} onClick={() => {
                 // QA21: intersect with devices still present.
@@ -1335,7 +1412,8 @@ export default function App() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
       {toast && <div className="toast">{toast}</div>}
       {upd && (
         <UpdatePopup
@@ -1345,14 +1423,14 @@ export default function App() {
           onDownload={() => {
             if (isDesktopApp()) {
               // v56: main downloads the Setup inside the app and
-              // launches it — no browser, no Drive page. The popup
+              // launches it · no browser, no Drive page. The popup
               // stays open and shows the progress (updDl).
               setUpdDl({ phase: "downloading", percent: 0 });
               window.odDesktop?.updateAction?.("download");
             } else if (upd.apk) {
               // v56: the phone downloads the APK natively
               // (DownloadManager) and opens the install prompt when
-              // it lands — the user never leaves the app. Shells
+              // it lands · the user never leaves the app. Shells
               // older than v56 have no downloadUpdate bridge method;
               // they keep the old openExternal behaviour, never crash.
               const b = bridge();
@@ -1385,12 +1463,12 @@ export default function App() {
 }
 
 /* Full-app animated plasma background (PC + mobile): flowing
-   luminous ribbons — cyan through violet to magenta — drawn on ONE
+   luminous ribbons · cyan through violet to magenta · drawn on ONE
    canvas fixed behind the shell. It is translucent, so the body
    gradient, glows and bottom wave still composite beneath it, and
    the existing hero/splash waves are untouched. Deliberately NOT
    pointer-reactive (v39, user's call): no pointer listeners, no
-   glow pass, no per-point distance math — just the flowing
+   glow pass, no per-point distance math · just the flowing
    animation, kept light so low-end devices do not pay CPU/memory
    for interaction effects. Single rAF loop, DPR capped (lower on
    touch devices), fewer ribbons on narrow screens, pauses while
@@ -1407,7 +1485,7 @@ function PlasmaBg() {
     const coarse = window.matchMedia("(pointer: coarse)").matches;
     // Adaptive render quality (v43, Phase 5): the plasma LOOK is
     // unchanged, but weaker devices draw fewer ribbons on a coarser
-    // mesh, at a capped frame rate and on a smaller backing store —
+    // mesh, at a capped frame rate and on a smaller backing store ·
     // the v42 benchmark showed the full-rate full-size raster eating
     // the idle main thread at desktop sizes (202 long tasks / 30 s).
     // Strong devices (tier 2) keep the exact v39 rendering.
@@ -1500,9 +1578,9 @@ function PlasmaBg() {
     };
     // v46: the loop also pauses while the window is not focused (the
     // v45 full-test report §4: a visible-but-unfocused window still
-    // cost ~18% CPU on the owner's PC — all of it this raster). Same
+    // cost ~18% CPU on the owner's PC · all of it this raster). Same
     // stop/start pattern as the hidden pause: the last drawn frame
-    // simply stays on screen, and motion resumes from it on return —
+    // simply stays on screen, and motion resumes from it on return ·
     // no reload, no black flash. On the phone, focus agrees with
     // visibility, so behaviour there is unchanged.
     let focused = document.hasFocus();
@@ -1572,7 +1650,7 @@ function StagePanel({
   return (
     <div className="card stagePanel">
       <div className="caps" style={{ marginBottom: 6 }}>
-        Ready to send — {staged.length} file(s) • {fmtSize(total)}
+        Ready to send · {staged.length} file(s) • {fmtSize(total)}
       </div>
       {staged.map((s) => (
         <div className="stageRow" key={s.key}>
@@ -1616,7 +1694,7 @@ function SendPanel({
   onPause: (i: QItem) => void;
   onResume: (i: QItem) => void;
   onCancelAll: () => void;
-  /** v48: offered files whose phone-side download failed or stalled —
+  /** v48: offered files whose phone-side download failed or stalled ·
    *  their rows offer a genuine Re-send (a fresh offer). */
   stalledNames?: Set<string>;
 }) {
@@ -1626,7 +1704,7 @@ function SendPanel({
   const pct = total ? Math.floor((loaded / total) * 100) : 0;
   const anyActive = items.some((i) => i.state === "active");
   // v48: while an upload is active, re-render once a second so a
-  // stalled transfer can label itself "Reconnecting…" — during a
+  // stalled transfer can label itself "Reconnecting…" · during a
   // network outage no progress callbacks arrive to drive renders.
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -1691,10 +1769,10 @@ function SendPanel({
                     ? "Reconnecting… • " + Math.floor((i.sent / Math.max(1, i.size)) * 100) + "%"
                     : Math.floor((i.sent / Math.max(1, i.size)) * 100) + "%"
                   : i.state === "paused"
-                  ? `Paused — ${fmtSize(i.sent)} sent, resume keeps the rest`
+                  ? `Paused · ${fmtSize(i.sent)} sent, resume keeps the rest`
                   : i.state === "waiting"
                   ? i.shareWait
-                    ? "Waiting for connection — connect to your PC to send"
+                    ? "Waiting for connection · connect to your PC to send"
                     : "Waiting for PC approval"
                   : i.state === "error"
                   ? i.error || "Failed"
@@ -1739,19 +1817,19 @@ function SendPanel({
           <Icon name="x" size={16} /> Cancel all
         </button>
       </div>
-      <div className="sendMeta">Pause keeps the partial file on the PC — Resume continues from the same byte. SHA-256 verifies every finished file.</div>
+      <div className="sendMeta">Pause keeps the partial file on the PC · Resume continues from the same byte. SHA-256 verifies every finished file.</div>
     </div>
   );
 }
 
 /* ================= UPDATE POPUP (v42) =================
    One designed popup for PC + phone, replacing the native update
-   dialogs. Detection/download logic is untouched — this component
+   dialogs. Detection/download logic is untouched · this component
    only renders what the shell detected and reports the taps. */
 function UpdatePopup(p: {
   info: { name: string; notes: string; current: string };
   // v56 (PC only): in-app download state, driven by main's progress
-  // events. Absent on the phone — its download is native and the
+  // events. Absent on the phone · its download is native and the
   // popup closes on tap exactly as before.
   dl?: { phase: "idle" | "downloading" | "error"; percent: number };
   onLater: () => void;
@@ -1760,7 +1838,7 @@ function UpdatePopup(p: {
   const dlBusy = p.dl?.phase === "downloading";
   const dlLabel =
     p.dl?.phase === "error"
-      ? "Download failed — Retry"
+      ? "Download failed · Retry"
       : dlBusy
         ? p.dl && p.dl.percent >= 0
           ? `Downloading… ${Math.floor(p.dl.percent)}%`
@@ -1846,9 +1924,9 @@ function ConfirmModal(p: {
  * rounded field with a user icon. The name types in exactly like the
  * PC welcome title (42 ms per character); the effect re-runs only
  * when the name value itself changes, so ordinary refreshes never
- * restart it. (No blinking caret after the name — removed in v36 at
+ * restart it. (No blinking caret after the name · removed in v36 at
  * the user's request; the typing animation stays.)
- * Tapping turns the pill into an inline editor — saving syncs the
+ * Tapping turns the pill into an inline editor · saving syncs the
  * new name to both devices via onSave.
  */
 function NamePill({ name, onSave }: { name: string; onSave: (n: string) => void }) {
@@ -1864,7 +1942,7 @@ function NamePill({ name, onSave }: { name: string; onSave: (n: string) => void 
         // v51: on the phone's first open the WebView keeps reporting
         // hasFocus() = false until the user taps something, which
         // froze the pill at its first letter ("A"). Unfocused means
-        // "no animation" (v47), not "stay stuck" — show the final
+        // "no animation" (v47), not "stay stuck" · show the final
         // state at once; the typewriter still runs normally whenever
         // the document does have focus.
         setTyped(name.length);
@@ -1945,7 +2023,7 @@ function WelcomeTitle({ name }: { name: string }) {
 }
 
 /* Rotating tagline under the desktop welcome heading: a new short
-   message every ~5.5 s with a soft fade. Fixed height — no layout
+   message every ~5.5 s with a soft fade. Fixed height · no layout
    shift. With reduced-motion enabled it stays on the first message. */
 const WELCOME_MSGS = [
   "Share files instantly.",
@@ -2040,7 +2118,7 @@ function TypeTag() {
     const dwell = (ms: number, fn: () => void) => {
       timer = window.setTimeout(() => {
         if (cancelled) return;
-        // v47: while the window is unfocused the typewriter waits —
+        // v47: while the window is unfocused the typewriter waits ·
         // no state changes, no repaints; it resumes mid-phrase.
         if (!document.hasFocus()) {
           dwell(250, fn);
@@ -2102,13 +2180,13 @@ function HomeView(p: {
   offline: boolean;
   onConnect: () => void;
 }) {
-  // v54: the ONLY new visual element — a slim not-connected banner
+  // v54: the ONLY new visual element · a slim not-connected banner
   // on Home (phone, offline dashboard), styled with the existing
   // connBanner classes.
   const offlineBanner = p.offline ? (
     <div className="connBanner off">
       <Icon name="wifi" size={18} />
-      <span className="grow">Not connected — connect to your PC to send and receive files.</span>
+      <span className="grow">Not connected · connect to your PC to send and receive files.</span>
       <button className="pill accent" onClick={p.onConnect}>
         Connect
       </button>
@@ -2213,13 +2291,13 @@ function HomeView(p: {
         <RxCards localRx={p.localRx} rxItems={p.rxItems} />
         {connected}
         {myDevice}
-        {/* v55: no drag-&-drop zone on the phone (bridge) UI — phones
+        {/* v55: no drag-&-drop zone on the phone (bridge) UI · phones
             use the Send picker. Desktop (no bridge) renders it as before. */}
         {!bridge() && (
           <button className="dropzone" onClick={p.onPick}>
             <Icon name="upload" size={26} />
             <div className="t">Drag &amp; drop files here</div>
-            <div className="s">or tap Send — photos, videos, PDF, ZIP, APK, anything</div>
+            <div className="s">or tap Send · photos, videos, PDF, ZIP, APK, anything</div>
           </button>
         )}
         {recentCard}
@@ -2247,7 +2325,7 @@ function HomeView(p: {
             <button className="dropzone" onClick={p.onPick}>
               <Icon name="download" size={24} />
               <div className="t">Drag &amp; drop files here to send</div>
-              <div className="s">JPG, MP4, PDF, ZIP, APK — any file type</div>
+              <div className="s">JPG, MP4, PDF, ZIP, APK · any file type</div>
             </button>
           )}
         </div>
@@ -2263,7 +2341,7 @@ function HomeView(p: {
             {p.peers.map((pe) => (
               <div key={pe.ip}>
                 <div className="peer">{pe.name || "Android device"}</div>
-                <div className="peerSub">Connected — {pe.ip}</div>
+                <div className="peerSub">Connected · {pe.ip}</div>
               </div>
             ))}
           </div>
@@ -2329,7 +2407,7 @@ function FileList({
                   e.stopPropagation();
                   addHistory({ name: f.name, size: f.size, dir: "received", time: Date.now(), loc: "Downloads (phone)" });
                   showToast("Downloading " + f.name);
-                  // v50: the native shell runs the download itself —
+                  // v50: the native shell runs the download itself ·
                   // the <a download> + DownloadListener chain left
                   // this tap dead on some WebViews.
                   try {
@@ -2412,7 +2490,7 @@ function RxCards(p: {
   };
   const now = Date.now();
   const withSpeed = live.map((it) => {
-    // v48: rolling ~6 s window rate — the honest average throughput
+    // v48: rolling ~6 s window rate · the honest average throughput
     // of the last few seconds, replacing the per-report delta that
     // swung wildly (1 MB/s one report, 18 MB/s the next).
     const skey = (it.deviceKey || "") + "|" + it.name;
@@ -2441,11 +2519,11 @@ function RxCards(p: {
             : `${fmtSize(it.received)} received`;
         const line =
           st === "interrupted"
-            ? `${base} • Interrupted — waiting for the phone`
+            ? `${base} • Interrupted · waiting for the phone`
             : st === "paused"
               ? `${base} • Paused on the phone`
               : st === "failed"
-                ? `Download failed on the phone — send the file again to retry`
+                ? `Download failed on the phone · send the file again to retry`
                 : st === "cancelled"
                   ? `Cancelled`
                   : `${base}${it.speed > 0 ? ` • ${fmtSize(it.speed)}/s` : ""}`;
@@ -2455,7 +2533,7 @@ function RxCards(p: {
               <FileTypeIcon name={it.name} size={18} />
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="fn" title={it.name}>{it.name}{it.deviceName ? ` — ${it.deviceName}` : ""}</div>
+              <div className="fn" title={it.name}>{it.name}{it.deviceName ? ` · ${it.deviceName}` : ""}</div>
               <div
                 className="fm"
                 style={
@@ -2568,7 +2646,7 @@ function ReceiveView({
                   : `Deleted ${r.deleted} file(s) from the shared folder`
               );
             } catch {
-              showToast("Delete All failed — please try again");
+              showToast("Delete All failed · please try again");
             }
             onChanged();
           }}
@@ -2582,7 +2660,7 @@ function ReceiveView({
 /* ================= CLIPBOARD ================= */
 /** Clipboard sync (v62; history delete/clear v63): the newest item
    big on top, the rest as history rows. The PC never has its
-   Windows clipboard changed for it — Copy is always a press. On
+   Windows clipboard changed for it · Copy is always a press. On
    the phone, PC text is already set to the phone clipboard
    natively, and the manual box below sends text the other way. */
 function ClipboardView({
@@ -2655,7 +2733,7 @@ function ClipboardView({
           )}
           {!desktop && latest.origin === "pc" && (
             <div className="clipSetLine">
-              <Icon name="check" size={15} /> Set to your clipboard — paste it in any app
+              <Icon name="check" size={15} /> Set to your clipboard · paste it in any app
             </div>
           )}
         </div>
@@ -2743,9 +2821,158 @@ function ClipboardView({
   );
 }
 
+
+/* ============ v65 GROUPED DELIVERIES ============
+   One entry per file/batch: 2 files sent to 40 students shows 2
+   entries with a delivered summary, expandable per student, with
+   re-send for the failed ones. No em dash in this text. */
+interface DeliveryGroupView {
+  key: string; batchId?: string | null; name: string; path?: string; size: number;
+  total: number; delivered: number; failed: number; sending: number;
+  at: number; items: Delivery[]; archived?: number;
+}
+function groupDeliveries(deliveries: Delivery[]): DeliveryGroupView[] {
+  const map = new Map<string, DeliveryGroupView>();
+  for (const d of deliveries) {
+    const key = d.batchId ? d.batchId + "|" + d.name : d.id || d.targetId + "|" + d.name;
+    let g = map.get(key);
+    if (!g) {
+      g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, items: [] };
+      map.set(key, g);
+    }
+    g.items.push(d);
+    g.total = Math.max(g.items.length, d.batchTotal || 0);
+    if (d.status === "delivered") g.delivered++;
+    else if (d.status === "failed") g.failed++;
+    else g.sending++;
+    if (d.size > g.size) g.size = d.size;
+    if (d.at > g.at) g.at = d.at;
+    if (!g.path && d.path) g.path = d.path;
+  }
+  return [...map.values()].sort((a, b) => b.at - a.at);
+}
+/* QA fix: counts come from the server deliveryGroups summary
+   (all records, live + archived), never from the nearby detail
+   list, which is sliced to the latest 500 and undercounted a
+   40 x 16 = 640 batch. Local detail only supplies student rows,
+   and a fresher local count (WS event before the next poll)
+   still wins, so numbers never go backwards. */
+function mergedDeliveryGroups(nearby: NearbyInfo | null): DeliveryGroupView[] {
+  if (!nearby) return [];
+  const local = groupDeliveries(nearby.deliveries);
+  if (!nearby.deliveryGroups || nearby.deliveryGroups.length === 0) return local;
+  const byKey = new Map(local.map((g) => [g.key, g]));
+  const out: DeliveryGroupView[] = nearby.deliveryGroups.map((sg) => {
+    const l = byKey.get(sg.key);
+    const total = Math.max(sg.total, l?.total || 0);
+    const delivered = Math.max(sg.delivered, l?.delivered || 0);
+    const failed = Math.max(sg.failed, l?.failed || 0);
+    return {
+      key: sg.key, batchId: sg.batchId || null, name: sg.name,
+      path: sg.path || l?.path, size: Math.max(sg.size, l?.size || 0),
+      total, delivered, failed,
+      sending: Math.max(0, total - delivered - failed),
+      at: Math.max(sg.at, l?.at || 0), items: l?.items || [], archived: sg.archived || 0,
+    };
+  });
+  for (const l of local) if (!out.some((g) => g.key === l.key)) out.push(l);
+  return out.sort((a, b) => b.at - a.at);
+}
+function deliverySummary(g: { delivered: number; failed: number; sending: number; total: number }) {
+  let t = `${g.delivered}/${g.total} delivered`;
+  if (g.failed) t += `, ${g.failed} failed`;
+  if (g.sending) t += `, ${g.sending} sending`;
+  return t;
+}
+function DeliveryGroupRows({ group, nearby, refresh, showToast }: {
+  group: DeliveryGroupView; nearby: NearbyInfo | null;
+  refresh: () => void; showToast: (m: string) => void;
+}) {
+  const resend = async (items: Delivery[]) => {
+    const targets = items
+      .map((d) => nearby?.linked.find((l) => l.id === d.targetId))
+      .filter(Boolean) as any[];
+    if (!targets.length || !group.path) { showToast("That device is not connected"); refresh(); return; }
+    const r = await sendToPc(targets, [{ name: group.name, path: group.path }]);
+    showToast(r.ok ? "Re-sending…" : r.message || "Could not re-send");
+    refresh();
+  };
+  const [fetched, setFetched] = useState<Delivery[]>([]);
+  useEffect(() => {
+    let live = true;
+    fetchDeliveryItems(group.batchId, group.name, group.key).then((rows) => { if (live && rows.length) setFetched(rows); });
+    return () => { live = false; };
+  }, [group.key, group.batchId, group.name, group.delivered, group.failed]);
+  const byId = new Map<string, Delivery>();
+  for (const d of [...group.items, ...fetched]) byId.set(d.id || d.targetId + "|" + d.name, d);
+  const items = [...byId.values()];
+  const failedItems = items.filter((d) => d.status === "failed" && d.path);
+  return (
+    <div style={{ margin: "4px 0 8px 14px" }}>
+      {items.length < group.total && (
+        <div className="peerSub" style={{ marginTop: 6 }}>
+          Showing {items.length} of {group.total} students. The summary count is complete, and every failed student is listed here.
+        </div>
+      )}
+      {items.map((d, i) => (
+        <div key={d.id || i} style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="peer" style={{ marginTop: 0 }}>{d.targetName}</div>
+            <div className="peerSub">
+              {d.status === "delivered" ? "Received" : d.status === "failed" ? `Failed: ${d.error || ""}` : `Sending ${Math.floor((d.sent / Math.max(1, d.size)) * 100)}%`}
+            </div>
+          </div>
+          {d.status === "failed" && d.path && (
+            <button className="pill accent" onClick={() => resend([d])}>Re-send</button>
+          )}
+        </div>
+      ))}
+      {failedItems.length > 1 && (
+        <button className="pill accent" style={{ marginTop: 8 }} onClick={() => resend(failedItems)}>
+          Re-send failed ({failedItems.length})
+        </button>
+      )}
+    </div>
+  );
+}
+function DeliveryGroups({ nearby, refresh, showToast, limit = 20 }: {
+  nearby: NearbyInfo | null; refresh: () => void;
+  showToast: (m: string) => void; limit?: number;
+}) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  if (!nearby) return null;
+  const groups = mergedDeliveryGroups(nearby).slice(0, limit);
+  if (groups.length === 0) return null;
+  return (
+    <div style={{ marginTop: 14 }}>
+      <div className="caps">Deliveries</div>
+      {groups.map((g) => (
+        <div key={g.key} style={{ marginTop: 8 }}>
+          <div
+            style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
+            onClick={() => {
+              const next = new Set(open);
+              if (next.has(g.key)) next.delete(g.key); else next.add(g.key);
+              setOpen(next);
+            }}
+          >
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="peer" style={{ marginTop: 0 }}>{g.name}</div>
+              <div className="peerSub">{deliverySummary(g)} · {open.has(g.key) ? "Hide students" : "Show students"}</div>
+            </div>
+          </div>
+          {open.has(g.key) && <DeliveryGroupRows group={g} nearby={nearby} refresh={refresh} showToast={showToast} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /* ================= HISTORY ================= */
-function HistoryView({ history, info, showToast }: { history: HistItem[]; info: Info | null; showToast: (m: string) => void }) {
+function HistoryView({ history, info, showToast, nearby, refresh }: { history: HistItem[]; info: Info | null; showToast: (m: string) => void; nearby: NearbyInfo | null; refresh: () => void }) {
   const [confirmClear, setConfirmClear] = useState(false);
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const groups = mergedDeliveryGroups(nearby);
   const locate = (h: HistItem) => {
     if (isDesktopApp()) window.odDesktop!.showInFolder(h.name);
     else if (bridge()) bridge()!.openDownloads();
@@ -2775,10 +3002,14 @@ function HistoryView({ history, info, showToast }: { history: HistItem[]; info: 
       )}
       <div className="card" style={{ padding: "6px 8px" }}>
         {history.length === 0 && <div className="empty">No transfers yet</div>}
-        {history.map((h, i) => (
+        {history.map((h, i) => {
+          const group = h.groupKey ? groups.find((g) => g.key === h.groupKey) : undefined;
+          const grouped = !!h.groupKey && (h.total || 0) > 1;
+          const open = !!h.groupKey && openGroup === h.groupKey;
+          return (
+          <div key={h.groupKey || i}>
           <div
             className="frow"
-            key={i}
             onClick={() => openFileSmart(h.name, showToast)}
             style={bridge() || isDesktopApp() ? { cursor: "pointer" } : undefined}
           >
@@ -2795,10 +3026,27 @@ function HistoryView({ history, info, showToast }: { history: HistItem[]; info: 
                     {" "}• <span className="verifiedTag"><Icon name="shield" size={12} /> SHA-256 verified</span>
                   </>
                 ) : null}
+                {grouped && (
+                  <>
+                    <br />
+                    {deliverySummary(group || { delivered: h.delivered || 0, failed: h.failed || 0, sending: Math.max(0, (h.total || 0) - (h.delivered || 0) - (h.failed || 0)), total: h.total || 0 })}
+                  </>
+                )}
                 <br />
                 Saved in: {h.loc || info?.folder || "shared folder"}
               </div>
             </div>
+            {grouped && group && (
+              <button
+                className="pill"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenGroup(open ? null : h.groupKey!);
+                }}
+              >
+                {open ? "Hide students" : "Show students"}
+              </button>
+            )}
             <button
               className="pill"
               onClick={(e) => {
@@ -2809,7 +3057,12 @@ function HistoryView({ history, info, showToast }: { history: HistItem[]; info: 
               <Icon name="locate" size={14} /> Locate
             </button>
           </div>
-        ))}
+          {open && group && (
+            <DeliveryGroupRows group={group} nearby={nearby} refresh={refresh} showToast={showToast} />
+          )}
+          </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -2842,13 +3095,13 @@ function DevicesView({
     const r = await connectByCode(code, ip);
     if (r.ok) showToast(`Connected to ${r.target?.name || "PC"}`);
     else if (r.error === "approval_required") showToast(r.message || "Waiting for approval on the other PC");
-    else showToast(r.message || "No PC found with that code — same Wi-Fi/network?");
+    else showToast(r.message || "No PC found with that code · same Wi-Fi/network?");
     refresh();
   };
   const url = info ? `http://${info.ip}:${info.port}` : "";
   const copyAddr = () => {
     navigator.clipboard?.writeText(url);
-    showToast("Address copied — paste it in the phone app");
+    showToast("Address copied · paste it in the phone app");
   };
   return (
     <div>
@@ -2859,7 +3112,7 @@ function DevicesView({
         </button>
       </div>
       {/* v55: the QR card is a PC-side feature (it encodes this
-          device's address for a phone to scan) — hidden in the phone
+          device's address for a phone to scan) · hidden in the phone
           (bridge) UI only; desktop renders it exactly as before. */}
       {!bridge() && (
         <>
@@ -2887,11 +3140,11 @@ function DevicesView({
       <div style={{ height: 14 }} />
       <div className="card miniCard">
         <div className="caps">Nearby Devices</div>
-        {peers.length === 0 && <div className="peerSub" style={{ marginTop: 6 }}>No device connected yet — devices on the same Wi-Fi appear here automatically</div>}
+        {peers.length === 0 && <div className="peerSub" style={{ marginTop: 6 }}>No device connected yet · devices on the same Wi-Fi appear here automatically</div>}
         {peers.map((pe) => (
           <div key={pe.id || pe.ip}>
             <div className="peer">{pe.name || "Android device"}</div>
-            <div className="peerSub">{pe.state === "unresponsive" ? "Unresponsive" : "Connected"} — {pe.kind === "pc" ? "PC" : "Phone"} — {pe.ip}{pe.approved === false ? " — Waiting for approval" : ""}{pe.receiveOnly ? " — Receive only" : ""}</div>
+            <div className="peerSub">{pe.state === "unresponsive" ? "Unresponsive" : "Connected"} · {pe.kind === "pc" ? "PC" : "Phone"} · {pe.ip}{pe.approved === false ? " · Waiting for approval" : ""}{pe.receiveOnly ? " · Receive only" : ""}</div>
           </div>
         ))}
       </div>
@@ -2900,7 +3153,7 @@ function DevicesView({
           <div style={{ height: 14 }} />
           <div className="card miniCard">
             <div className="caps">Connect another PC</div>
-            <div className="peerSub" style={{ marginTop: 6 }}>This PC&apos;s code — type it on the other PC:</div>
+            <div className="peerSub" style={{ marginTop: 6 }}>This PC&apos;s code · type it on the other PC:</div>
             <div className="v allowSelect" style={{ letterSpacing: 4, fontSize: 30 }}>{nearby.code}</div>
             <button className="pill" onClick={async () => { await refreshCode(); refresh(); }}>
               <Icon name="refresh" size={14} /> New code
@@ -2919,19 +3172,19 @@ function DevicesView({
             {nearby.nearby.filter((d) => !nearby.linked.some((l) => l.id === d.id)).map((d) => (
               <div key={d.id} style={{ marginTop: 10 }}>
                 <div className="peer" style={{ marginTop: 0 }}>{d.name}</div>
-                <div className="peerSub">PC — {d.ip}{d.receiveOnly ? " — Receive only (classroom)" : ""} — type its code above to connect</div>
+                <div className="peerSub">PC · {d.ip}{d.receiveOnly ? " · Receive only (classroom)" : ""} · type its code above to connect</div>
               </div>
             ))}
             {(nearby.pending || []).map((d) => (
               <div key={"pending-" + d.id}>
                 <div className="peer">{d.name}</div>
-                <div className="peerSub">Waiting for approval — {d.ip}</div>
+                <div className="peerSub">Waiting for approval · {d.ip}</div>
               </div>
             ))}
             {nearby.linked.map((d) => (
               <div key={d.id}>
                 <div className="peer">{d.name}</div>
-                <div className="peerSub">Connected PC — {d.ip}{d.receiveOnly ? " — Receive only (classroom)" : ""}</div>
+                <div className="peerSub">Connected PC · {d.ip}{d.receiveOnly ? " · Receive only (classroom)" : ""}</div>
               </div>
             ))}
           </div>
@@ -2954,28 +3207,7 @@ function DevicesView({
                 </div>
               </>
             )}
-            {nearby.deliveries.length > 0 && (
-              <div style={{ marginTop: 14 }}>
-                <div className="caps">Deliveries</div>
-                {nearby.deliveries.slice(0, 20).map((d, i) => (
-                  <div key={d.id || i} style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="peer" style={{ marginTop: 0 }}>{d.name}</div>
-                      <div className="peerSub">
-                        {d.targetName} — {d.status === "delivered" ? "Received" : d.status === "failed" ? `Failed: ${d.error || ""}` : `Sending ${Math.floor((d.sent / Math.max(1, d.size)) * 100)}%`}
-                      </div>
-                    </div>
-                    {d.status === "failed" && d.path && (
-                      <button className="pill accent" onClick={async () => {
-                        const t = nearby.linked.find((l) => l.id === d.targetId);
-                        if (!t) { showToast("That device is not connected"); refresh(); return; }
-                        await sendToPc([t as any], [{ name: d.name, path: d.path! }]); showToast("Re-sending…"); refresh();
-                      }}>Re-send</button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            <DeliveryGroups nearby={nearby} refresh={refresh} showToast={showToast} />
           </div>
         </>
       )}
@@ -3071,9 +3303,9 @@ function NameField({
 
 /* ================= ABOUT US DATA (v44) =================
    Only the social platforms actually provided are listed per
-   developer — never invent a profile URL. Projects are data-driven
-   so more can be added by appending one entry. Zynox facts were
-   verified from its GitHub repository README on 2026-11-11. */
+   developer, never invent a profile URL. v65: other apps/projects
+   removed from About (Ali); the OurDrop website link is shown
+   instead. */
 const ABOUT_DEVS = [
   {
     name: "Ali Emam Rabbi",
@@ -3100,60 +3332,6 @@ const ABOUT_DEVS = [
   },
 ];
 
-const PROJECTS = [
-  {
-    name: "Zynox Download Manager",
-    icon: "/project-zynox.png",
-    status: "Released · Mobile v81 · PC v8.3.0",
-    desc: "Download videos and audio from YouTube, TikTok, Facebook, Instagram and 1000+ other sites. Pick exactly the quality you want — up to 8K video or MP3 at 320 kbps — and it downloads in the background with live progress.",
-    features: [
-      "Up to 8K video & MP3 at 320 kbps",
-      "TikTok downloads without watermark",
-      "Pause & resume — even from the notification",
-      "Private-video support with encrypted login",
-    ],
-    tech: ["Android 8.0+", "Windows 10/11", "yt-dlp engine"],
-    github: "https://github.com/Sadhin404/Projects/tree/main/Zynox%20Download%20Manager",
-    downloads: [
-      { label: "Android", url: "https://github.com/Sadhin404/Projects/releases/tag/zynox-mobile-v81" },
-      { label: "Windows", url: "https://github.com/Sadhin404/Projects/releases/tag/zynox-pc-v8.3.0" },
-    ],
-  },
-  {
-    name: "Breast Ultrasound AI",
-    icon: "/project-breast-ai.png",
-    status: "Live Website · Thesis Project",
-    desc: "An explainable AI second reader for breast ultrasound — it classifies a scan as Normal, Benign or Malignant, and with Grad-CAM it shows exactly which region drove the decision, so a doctor can verify every prediction.",
-    features: [
-      "EfficientNet-B0 deep-learning model (PyTorch)",
-      "Grad-CAM heatmap explains every prediction",
-      "Test accuracy 92.31% · Macro F1 92.46%",
-      "Web app — prediction, probabilities & PDF report",
-    ],
-    tech: ["Python", "PyTorch", "EfficientNet-B0", "Grad-CAM"],
-    github: "https://github.com/Sadhin404/Ai-ML-Deep-Learning-Project/tree/main/Breast%20Ultrasound%20Classification",
-    downloads: [
-      { label: "Live Website", url: "https://sadhin404-breast-ultrasound-ai.static.hf.space" },
-    ],
-  },
-  {
-    name: "Artistre",
-    icon: "/project-artistre.png",
-    status: "Released · Android v1.9.2",
-    desc: "Turn your imagination into art — Artistre floats any photo over your phone's live camera, so you can trace it line by line onto real paper.",
-    features: [
-      "Live camera overlay — trace onto real paper",
-      "Opacity 5–100%, pinch-zoom & rotation",
-      "Pro adjustments — brightness, contrast, saturation",
-      "4 drawing modes, incl. Outline for tracing",
-    ],
-    tech: ["Android 8.0+", "Camera2"],
-    github: "https://github.com/Sadhin404/Projects/tree/main/Artistre",
-    downloads: [
-      { label: "Android", url: "https://github.com/Sadhin404/Projects/releases/tag/artistre-v1.9.2" },
-    ],
-  },
-];
 
 /* ============ ABOUT US VIEW (v45) ============
    Its own page since v45 (sidebar / drawer -> About Us).
@@ -3165,14 +3343,18 @@ function AboutView() {
         <p className="aboutIntro">
           <strong>OurDrop</strong> is a simple, fast, and secure Wi-Fi-based file-sharing
           application designed to make transferring files between PC and mobile devices
-          effortless.
+          effortless. OurDrop also connects PC to PC, so you can send and receive files
+          between multiple phones and PCs on the same network.
         </p>
+        <div className="aboutHighlight">
+          15 or more PCs together on the same Wi-Fi or Ethernet can send and receive files with each other.
+        </div>
         <p className="aboutIntro">
           Built by two Computer Science &amp; Engineering students of First Capital
           University of Bangladesh, OurDrop aims to provide a smooth, reliable, and
           user-friendly file-sharing experience without depending on the internet.
         </p>
-        <div className="aboutTag">OurDrop — Share Freely. Connect Seamlessly.</div>
+        <div className="aboutTag">OurDrop · Share Freely. Connect Seamlessly.</div>
 
         <div className="caps aboutCaps">Meet the Developers</div>
         <div className="devGrid">
@@ -3212,44 +3394,12 @@ function AboutView() {
           Join Us on Telegram
         </button>
 
-        <div className="caps aboutCaps">Our Projects</div>
-        <p className="aboutSub">Explore the applications and digital solutions we&apos;re building.</p>
-        <div className="projGrid">
-          {PROJECTS.map((pr) => (
-            <div className="projCard" key={pr.name}>
-              <div className="projHead">
-                <img className="projIcon" src={pr.icon} alt="" />
-                <div>
-                  <div className="projName">{pr.name}</div>
-                  <div className="projStatus">{pr.status}</div>
-                </div>
-              </div>
-              <p className="projDesc">{pr.desc}</p>
-              <ul className="projFeats">
-                {pr.features.map((f) => (
-                  <li key={f}>
-                    <Icon name="check" size={13} /> {f}
-                  </li>
-                ))}
-              </ul>
-              <div className="projChips">
-                {pr.tech.map((t) => (
-                  <span key={t}>{t}</span>
-                ))}
-              </div>
-              <div className="projBtns">
-                <button className="projBtn primary" onClick={() => openLink(pr.github)}>
-                  <BrandIcon name="github" size={14} /> View on GitHub
-                </button>
-                {pr.downloads.map((d) => (
-                  <button key={d.label} className="projBtn" onClick={() => openLink(d.url)}>
-                    <Icon name="download" size={14} /> {d.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+        <div className="caps aboutCaps">OurDrop Website</div>
+        <p className="aboutSub">Download OurDrop and learn more on the official website.</p>
+        <button className="telegramBtn websiteBtn" onClick={() => openLink("https://aliemamrabbi-ourdrop.static.hf.space/")}>
+          <Icon name="globe" size={17} />
+          Visit OurDrop Website
+        </button>
       </div>
   );
 }
@@ -3284,7 +3434,7 @@ function SettingsView({
   onClipAllToggle: (on: boolean) => void;
 }) {
   const desktop = isDesktopApp();
-  const [appSet, setAppSet] = useState<{ minimizeToTray: boolean; startWithWindows: boolean } | null>(null);
+  const [appSet, setAppSet] = useState<{ minimizeToTray: boolean } | null>(null);
   useEffect(() => {
     if (desktop) window.odDesktop!.getAppSettings().then(setAppSet).catch(() => {});
   }, [desktop]);
@@ -3321,7 +3471,7 @@ function SettingsView({
       <div className="card setGroup">
         <h3>Device Name</h3>
         <div className="d">How this {desktop ? "PC" : "phone"} appears to your other devices when sending, receiving and sharing clipboard text.</div>
-        {/* v64 (Ali): device name is read-only display — only
+        {/* v64 (Ali): device name is read-only display · only
             "Your Display Name" above can be changed. */}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
           <input
@@ -3353,7 +3503,7 @@ function SettingsView({
           <h3>Background connection</h3>
           <div className="d">
             Your phone is limiting OurDrop in the background, so the connection drops about a minute after you leave the
-            app — even though the notification still shows. Allow OurDrop to run in the background to keep it connected.
+            app · even though the notification still shows. Allow OurDrop to run in the background to keep it connected.
           </div>
           <button className="btn send sm" onClick={() => window.OurDropAndroid?.openBatterySettings?.()}>
             Allow background running
@@ -3372,7 +3522,7 @@ function SettingsView({
           <div className="d" style={{ color: "#f0b35e", marginTop: 8 }}>
             This is a Windows-protected folder (Controlled Folder Access). If receiving fails, allow OurDrop in
             Windows Security → Virus &amp; threat protection → Ransomware protection → “Allow an app through
-            Controlled folder access” — or choose a different folder.
+            Controlled folder access” · or choose a different folder.
           </div>
         )}
         {desktop && (
@@ -3386,7 +3536,7 @@ function SettingsView({
                 } else if (f?.path) {
                   showToast(
                     f.warning === "protected"
-                      ? "Storage updated — Windows may block saving here; see the note above the folder path"
+                      ? "Storage updated · Windows may block saving here; see the note above the folder path"
                       : "Storage location updated",
                   );
                   refresh();
@@ -3433,7 +3583,7 @@ function SettingsView({
         <h3>Clipboard sync</h3>
         <div className="d">
           {desktop
-            ? "Text you copy on this PC is set on your phone's clipboard automatically, ready to paste anywhere. Text from your phone appears in the Clipboard view — your Windows clipboard only changes when you press Copy."
+            ? "Text you copy on this PC is set on your phone's clipboard automatically, ready to paste anywhere. Text from your phone appears in the Clipboard view · your Windows clipboard only changes when you press Copy."
             : "Text copied on the PC is set to this phone's clipboard automatically, ready to paste anywhere. Text you copy here syncs to the PC's Clipboard view when you open OurDrop."}
         </div>
         <div className="seg">
@@ -3447,7 +3597,7 @@ function SettingsView({
       </div>
       <div className="card setGroup">
         <h3>Clipboard to all devices</h3>
-        <div className="d">When on, text copied on a phone is also set on every other connected phone, and PC copy goes to all phones. Clipboard text is not sent between PCs. When off, a phone&apos;s copy is not pushed to other phones — only the paired PC and phone sync, as before.</div>
+        <div className="d">When on, text copied on a phone is also set on every other connected phone, and PC copy goes to all phones. Clipboard text is not sent between PCs. When off, a phone&apos;s copy is not pushed to other phones · only the paired PC and phone sync, as before.</div>
         <div className="seg">
           <button className={clipAll ? "on" : ""} onClick={() => onClipAllToggle(true)}>
             <Icon name="clipboard" size={15} /> All devices
@@ -3461,7 +3611,7 @@ function SettingsView({
         <div className="card setGroup">
           <h3>Desktop app</h3>
           <div className="d">OurDrop keeps sharing in the background from the system tray.</div>
-          <div className="seg" style={{ marginBottom: 10 }}>
+          <div className="seg">
             <button
               className={appSet.minimizeToTray ? "on" : ""}
               onClick={async () => {
@@ -3472,23 +3622,12 @@ function SettingsView({
               Minimize to tray: {appSet.minimizeToTray ? "On" : "Off"}
             </button>
           </div>
-          <div className="seg">
-            <button
-              className={appSet.startWithWindows ? "on" : ""}
-              onClick={async () => {
-                await window.odDesktop!.setAppSetting("startWithWindows", !appSet.startWithWindows);
-                setAppSet({ ...appSet, startWithWindows: !appSet.startWithWindows });
-              }}
-            >
-              Start with Windows: {appSet.startWithWindows ? "On" : "Off"}
-            </button>
-          </div>
         </div>
       )}
       <div className="card setGroup">
         <h3>Updates</h3>
         <div className="d">
-          OurDrop also checks for updates automatically when it starts — or check
+          OurDrop also checks for updates automatically when it starts · or check
           right now:
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 12, flexWrap: "wrap" }}>
@@ -3497,13 +3636,13 @@ function SettingsView({
           </button>
           {updCheck === "uptodate" && <span className="updStatus ok">You&apos;re up to date.</span>}
           {updCheck === "available" && <span className="updStatus">A new version is available!</span>}
-          {updCheck === "error" && <span className="updStatus err">Couldn&apos;t check — please try again.</span>}
+          {updCheck === "error" && <span className="updStatus err">Couldn&apos;t check · please try again.</span>}
         </div>
       </div>
       <div className="card setGroup">
         <h3>About</h3>
         <div className="d" style={{ marginBottom: 0 }}>
-          OurDrop v64 — React, Electron, Capacitor and Node.js. Resumable transfers with
+          OurDrop v65 · React, Electron, Capacitor and Node.js. Resumable transfers with
           SHA-256 verification, live WebSocket status and mDNS discovery. Files move only
           inside your own Wi-Fi network; received files are never opened automatically.
         </div>

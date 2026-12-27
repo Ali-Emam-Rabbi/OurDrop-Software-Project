@@ -48,7 +48,7 @@ function ensureStartMenuShortcut() {
       shell.writeShortcutLink(linkPath, "create", {
         target,
         cwd: path.dirname(target),
-        description: "OurDrop — PC ⇄ Mobile File Sharing",
+        description: "OurDrop · PC ⇄ Mobile File Sharing",
         icon: target,
         iconIndex: 0,
         appUserModelId: "com.ourdrop.desktop",
@@ -81,9 +81,13 @@ let pendingUpdateName = "";
 // (server live) without showing the window.
 const startHidden = process.argv.includes("--hidden");
 
-/** Start-with-Windows registration. The Settings toggle
- *  (settings.start_with_windows) is the single source of truth; this
- *  helper is the ONLY place the registration is written. Windows and
+/** Start-with-Windows registration. v65: there is no Settings
+ *  toggle (Ali) — OurDrop always registers itself to start in the
+ *  tray/background when the PC turns on, like v63. A user who does
+ *  not want that disables it in Windows Task Manager > Startup
+ *  apps; Windows keeps that choice in its StartupApproved record,
+ *  which re-registering the Run entry here does not override.
+ *  This helper is the ONLY place the registration is written. Windows and
  *  macOS go through Electron's login-item API — on Windows with the
  *  --hidden arg, so a boot-time start lands in the tray instead of
  *  opening the window. The login-item API does not cover Linux, so
@@ -97,12 +101,14 @@ function applyAutostart(enabled) {
     } else if (process.platform === "linux") {
       const file = path.join(app.getPath("home"), ".config", "autostart", "ourdrop.desktop");
       if (enabled) {
+        // Respect a user-disabled entry (X-GNOME-Autostart-enabled=false).
+        try { if (/X-GNOME-Autostart-enabled=false/.test(fs.readFileSync(file, "utf8"))) return; } catch {}
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file,
           "[Desktop Entry]\n" +
           "Type=Application\n" +
           "Name=OurDrop\n" +
-          "Comment=OurDrop — PC ⇄ Mobile File Sharing\n" +
+          "Comment=OurDrop · PC ⇄ Mobile File Sharing\n" +
           "Exec=\"" + process.execPath + "\" --hidden\n" +
           "X-GNOME-Autostart-enabled=true\n");
       } else {
@@ -166,14 +172,14 @@ function onServerEvent(evt) {
     if (now - leftAt < 10 * 60000) return; // silent rejoin — it was never really gone for the user
     if (now - (lastJoinNotify.get(key) || 0) < 10 * 60000) return;
     lastJoinNotify.set(key, now);
-    notify("OurDrop — device connected", `${who} (${evt.ip}) connected`);
+    notify("OurDrop · device connected", `${who} (${evt.ip}) connected`);
   } else if (evt.type === "peer-left") {
     lastLeftAt.set(key, now);
     if (now - (lastLeftNotify.get(key) || 0) < 5 * 60000) return;
     lastLeftNotify.set(key, now);
-    notify("OurDrop — device disconnected", `${who} (${evt.ip}) disconnected`);
+    notify("OurDrop · device disconnected", `${who} (${evt.ip}) disconnected`);
   } else if (evt.type === "approval-needed") {
-    notify("OurDrop — approval needed", `${who} (${evt.ip}) wants to transfer files. Open OurDrop to approve.`);
+    notify("OurDrop · approval needed", `${who} (${evt.ip}) wants to transfer files. Open OurDrop to approve.`);
   }
   // peer-unresponsive / peer-active: internal states — never notified.
 }
@@ -277,15 +283,15 @@ async function boot() {
   ensureStartMenuShortcut();
 
   const s0 = loadSettings(baseDir);
-  // v64 (Ali): "Start with Windows" defaults OFF for fresh
-  // installs — whoever wants it turns it on in Settings. An
-  // existing stored preference is respected and never overridden.
+  // v65 (Ali): always auto-start in the tray/background when the
+  // PC turns on, like v63. No Settings option. Migrate any stored
+  // v64 preference (including the rebuilt-v64 default OFF) to ON.
   // Tray/background running (minimize_to_tray) stays default ON.
-  if (s0.start_with_windows === undefined) {
-    s0.start_with_windows = false;
+  if (s0.start_with_windows !== true) {
+    s0.start_with_windows = true;
     saveSettings(baseDir, s0);
   }
-  applyAutostart(s0.start_with_windows === true);
+  applyAutostart(true);
 
   const started = await startServer({ baseDir, dataDir: app.getPath("userData"), onEvent: onServerEvent });
   getSharedDir = started.getSharedDir;
@@ -320,7 +326,7 @@ async function boot() {
     minWidth: 380,
     minHeight: 560,
     show: false,
-    title: "OurDrop — PC ⇄ Mobile File Transfer",
+    title: "OurDrop · PC ⇄ Mobile File Transfer",
     icon: path.join(projectRoot, "build", "icon.ico"),
     autoHideMenuBar: true,
     backgroundColor: "#0B1526",
@@ -428,7 +434,7 @@ ipcMain.handle("od:pickFolder", async () => {
     fs.mkdirSync(dir, { recursive: true });
     fs.accessSync(dir, fs.constants.W_OK);
   } catch {
-    return { error: "That folder can't be used — OurDrop can't write to it. Your previous storage location was kept." };
+    return { error: "That folder can't be used · OurDrop can't write to it. Your previous storage location was kept." };
   }
   // Real write probe: Windows Controlled Folder Access lets a folder
   // LOOK writable (the check above passes) yet blocks this app's
@@ -463,7 +469,6 @@ ipcMain.handle("od:getAppSettings", () => {
   const s = loadSettings(baseDir);
   return {
     minimizeToTray: s.minimize_to_tray !== false,
-    startWithWindows: s.start_with_windows === true,
   };
 });
 // ---- File preview (Files / History clicks on the PC) ----
@@ -490,7 +495,7 @@ function openPreviewWindow(data) {
     height: 740,
     minWidth: 420,
     minHeight: 320,
-    title: "OurDrop — Preview",
+    title: "OurDrop · Preview",
     backgroundColor: "#050B16",
     icon: path.join(projectRoot, "build", "icon.ico"),
     webPreferences: {
@@ -569,10 +574,8 @@ ipcMain.handle("od:previewFile", async (_e, name) => {
 ipcMain.handle("od:setAppSetting", (_e, key, value) => {
   const s = loadSettings(baseDir);
   if (key === "minimizeToTray") s.minimize_to_tray = !!value;
-  if (key === "startWithWindows") {
-    s.start_with_windows = !!value;
-    applyAutostart(!!value);
-  }
+  // v65: no startWithWindows setting — auto-start is always on
+  // (disable via Windows Task Manager > Startup apps).
   saveSettings(baseDir, s);
 });
 
@@ -581,6 +584,10 @@ ipcMain.handle("od:setAppSetting", (_e, key, value) => {
 // install, offer it once per day per version. Silent on ANY failure
 // (offline, timeout, bad JSON). OURDROP_UPDATE_URL overrides the
 // source for testing.
+// v65: public version 65.0.0; updates compare the build number
+// (mine=65), so this build prompts only when version.json names a
+// newer latest.
+const OURDROP_BUILD = 65;
 async function checkForUpdatePc(manual = false) {
   // Manual checks (the Settings button) report their outcome back to
   // the renderer; the automatic check stays silent exactly as before.
@@ -594,7 +601,7 @@ async function checkForUpdatePc(manual = false) {
     if (!res.ok) { report("error"); return; }
     const j = await res.json();
     const latest = Number(j.latest || 0);
-    const mine = parseInt(app.getVersion().split(".")[0], 10) || 0;
+    const mine = OURDROP_BUILD;
     if (!latest || latest <= mine) { report("uptodate"); return; }
     const dayKey = `${latest}:${new Date().toISOString().slice(0, 10)}`;
     const s = loadSettings(baseDir);
@@ -611,7 +618,7 @@ async function checkForUpdatePc(manual = false) {
     win.webContents.send("od:updateAvailable", {
       name: j.name || `v${latest}`,
       notes: typeof j.notes === "string" ? j.notes : "",
-      current: `v${mine}`,
+      current: "v65",
     });
     report("available");
   } catch {
