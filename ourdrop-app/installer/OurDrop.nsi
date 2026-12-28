@@ -40,11 +40,11 @@ SetCompressorDictSize 32
 Icon "..\build\icon.ico"
 UninstallIcon "..\build\icon.ico"
 
-VIProductVersion "65.0.0.0"
+VIProductVersion "66.0.0.0"
 VIAddVersionKey "ProductName" "OurDrop"
 VIAddVersionKey "CompanyName" "Ali Emam Rabbi & Sadhin Khan"
 VIAddVersionKey "Publisher" "Ali Emam Rabbi & Sadhin Khan"
-VIAddVersionKey "FileVersion" "65.0.0"
+VIAddVersionKey "FileVersion" "66.0.0"
 VIAddVersionKey "FileDescription" "OurDrop Setup"
 VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Ali Emam Rabbi & Sadhin Khan"
 
@@ -75,7 +75,7 @@ Section "Install"
 
   WriteRegStr HKCU "Software\OurDrop" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "DisplayName" "OurDrop"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "DisplayVersion" "65.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "DisplayVersion" "66.0.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "Publisher" "Ali Emam Rabbi & Sadhin Khan"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OurDrop" "DisplayIcon" "$INSTDIR\OurDrop.exe"

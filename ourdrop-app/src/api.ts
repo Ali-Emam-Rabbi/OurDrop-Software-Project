@@ -43,7 +43,7 @@ export interface Peer {
 }
 export interface NearbyPc { id: string; name: string; ip: string; port: number; lastSeen?: number; classroom?: boolean; receiveOnly?: boolean; stale?: boolean; direction?: string }
 export interface Delivery { id?: string; batchId?: string | null; batchTotal?: number; targetId: string; targetName: string; name: string; path?: string; size: number; sent: number; status: string; at: number; error?: string }
-export interface DeliveryGroup { key: string; batchId?: string | null; name: string; path?: string; size: number; total: number; delivered: number; failed: number; sending: number; at: number; archived?: number }
+export interface DeliveryGroup { key: string; batchId?: string | null; name: string; path?: string; size: number; total: number; delivered: number; failed: number; sending: number; at: number; archived?: number; sentBytes?: number; totalBytes?: number }
 export interface NearbyInfo {
   ownId: string; ownName: string; code: string;
   classroom: boolean; receiveOnly: boolean; clipboardAll: boolean;

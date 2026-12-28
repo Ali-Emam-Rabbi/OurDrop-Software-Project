@@ -185,7 +185,7 @@ function onServerEvent(evt) {
 }
 
 // ---------- clipboard sync watcher (v62) ----------
-// While clipboard sync is ON and a phone peer is connected, watch the
+// While clipboard sync is ON and a phone or linked PC peer is connected, watch the
 // Windows clipboard (~750 ms). Genuinely new text is posted to the
 // local server as a 'pc' clipboard item; the phone's ReceiveService
 // picks it up and sets it as the Android clipboard. Text copied while
@@ -201,12 +201,24 @@ function onServerEvent(evt) {
 const clipPeers = new Set();
 let localToken = ""; // SEC: per-boot local-control token from server
 let clipLastSeen = null;
+let clipSyncWasOn = false; // v66: off-to-on transition baselines, old copies never relay
 let clipTimer = null;
 function clipPeerTrack(evt) {
   const key = evt.key || evt.ip;
   if (!key) return;
-  if (evt.type === "peer-joined" || evt.type === "peer-active") clipPeers.add(key);
-  else if (evt.type === "peer-left" || evt.type === "peer-unresponsive") clipPeers.delete(key);
+  // v66: linked student PCs count too, not only phones, so a
+  // teacher copy is posted even with no phone connected.
+  if (evt.type === "peer-joined" || evt.type === "peer-active" || evt.type === "linked") clipPeers.add(evt.id || key);
+  // QA v66: a linked PC that goes stale leaves the gate too, so
+  // copies made after every student left are only remembered,
+  // never stored and read later by the next student to link.
+  else if (evt.type === "linked-stale") {
+    if (evt.id) clipPeers.delete(evt.id);
+  } else if (evt.type === "peer-left" || evt.type === "peer-unresponsive") {
+    clipPeers.delete(key);
+    if (evt.id) clipPeers.delete(evt.id);
+    if (Array.isArray(evt.ids)) for (const id of evt.ids) clipPeers.delete(id);
+  }
 }
 // v64 identity, matching the server's ownHeaders(): the stable
 // device_id the server persists in the settings file (created at
@@ -249,8 +261,22 @@ async function clipTick() {
       return;
     }
     const s = loadSettings(baseDir);
-    if (s.clipboard_sync === false || clipPeers.size === 0) {
-      clipLastSeen = text; // track silently — not eligible to send
+    if (s.clipboard_sync === false) {
+      clipSyncWasOn = false;
+      clipLastSeen = text; // track silently, not eligible to send
+      return;
+    }
+    if (!clipSyncWasOn) {
+      // v66: sync was just turned ON. Whatever is on the clipboard
+      // now was copied before that, so baseline it and send
+      // nothing. Only a copy made after this point crosses over.
+      // (The server also rejects clipboard posts while sync is off.)
+      clipSyncWasOn = true;
+      clipLastSeen = text;
+      return;
+    }
+    if (clipPeers.size === 0) {
+      clipLastSeen = text; // track silently, not eligible to send
       return;
     }
     if (clipLastSeen === null) {
@@ -584,10 +610,10 @@ ipcMain.handle("od:setAppSetting", (_e, key, value) => {
 // install, offer it once per day per version. Silent on ANY failure
 // (offline, timeout, bad JSON). OURDROP_UPDATE_URL overrides the
 // source for testing.
-// v65: public version 65.0.0; updates compare the build number
-// (mine=65), so this build prompts only when version.json names a
+// v66: public version 66.0.0; updates compare the build number
+// (mine=66), so this build prompts only when version.json names a
 // newer latest.
-const OURDROP_BUILD = 65;
+const OURDROP_BUILD = 66;
 async function checkForUpdatePc(manual = false) {
   // Manual checks (the Settings button) report their outcome back to
   // the renderer; the automatic check stays silent exactly as before.
@@ -618,7 +644,7 @@ async function checkForUpdatePc(manual = false) {
     win.webContents.send("od:updateAvailable", {
       name: j.name || `v${latest}`,
       notes: typeof j.notes === "string" ? j.notes : "",
-      current: "v65",
+      current: "v66",
     });
     report("available");
   } catch {

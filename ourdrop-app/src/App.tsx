@@ -345,7 +345,7 @@ export default function App() {
       }
       if (isDesktopApp()) {
         const nb = await fetchNearby();
-        if (nb) setNearby(nb);
+        if (nb) setNearby((prev) => mergeNearbyMonotonic(prev, nb));
       }
       // Adopt the shared name the server holds (it is the authority);
       // if it holds none yet, seed it once from this device's
@@ -1177,6 +1177,7 @@ export default function App() {
                 onClearStaged={() => setStaged([])}
                 offline={phoneOffline}
                 onConnect={openConnectFlow}
+                nearby={nearby}
               />
             )}
             {view === "files" && (
@@ -2179,6 +2180,8 @@ function HomeView(p: {
   /** v54: phone is showing the dashboard with no PC session. */
   offline: boolean;
   onConnect: () => void;
+  /** v66: live send percentage card on the main screen (PC only). */
+  nearby: NearbyInfo | null;
 }) {
   // v54: the ONLY new visual element · a slim not-connected banner
   // on Home (phone, offline dashboard), styled with the existing
@@ -2288,6 +2291,7 @@ function HomeView(p: {
         {offlineBanner}
         {stage}
         {hero}
+        <SendProgressCards nearby={p.nearby} />
         <RxCards localRx={p.localRx} rxItems={p.rxItems} />
         {connected}
         {myDevice}
@@ -2319,6 +2323,7 @@ function HomeView(p: {
       <div className="homeGrid">
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {hero}
+          <SendProgressCards nearby={p.nearby} />
           <RxCards localRx={p.localRx} rxItems={p.rxItems} />
           {/* v55: hidden in the phone (bridge) UI only; desktop unchanged. */}
           {!bridge() && (
@@ -2830,6 +2835,7 @@ interface DeliveryGroupView {
   key: string; batchId?: string | null; name: string; path?: string; size: number;
   total: number; delivered: number; failed: number; sending: number;
   at: number; items: Delivery[]; archived?: number;
+  sentBytes: number; totalBytes: number;
 }
 function groupDeliveries(deliveries: Delivery[]): DeliveryGroupView[] {
   const map = new Map<string, DeliveryGroupView>();
@@ -2837,17 +2843,23 @@ function groupDeliveries(deliveries: Delivery[]): DeliveryGroupView[] {
     const key = d.batchId ? d.batchId + "|" + d.name : d.id || d.targetId + "|" + d.name;
     let g = map.get(key);
     if (!g) {
-      g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, items: [] };
+      g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, items: [], sentBytes: 0, totalBytes: 0 };
       map.set(key, g);
     }
     g.items.push(d);
     g.total = Math.max(g.items.length, d.batchTotal || 0);
+    g.totalBytes += d.size || 0;
+    g.sentBytes += d.status === "delivered" ? (d.size || 0) : Math.min(d.sent || 0, d.size || d.sent || 0);
     if (d.status === "delivered") g.delivered++;
     else if (d.status === "failed") g.failed++;
     else g.sending++;
     if (d.size > g.size) g.size = d.size;
     if (d.at > g.at) g.at = d.at;
     if (!g.path && d.path) g.path = d.path;
+  }
+  for (const g of map.values()) {
+    g.totalBytes = Math.max(g.totalBytes, (g.size || 0) * g.total);
+    if (g.totalBytes > 0) g.sentBytes = Math.min(g.sentBytes, g.totalBytes);
   }
   return [...map.values()].sort((a, b) => b.at - a.at);
 }
@@ -2867,22 +2879,122 @@ function mergedDeliveryGroups(nearby: NearbyInfo | null): DeliveryGroupView[] {
     const total = Math.max(sg.total, l?.total || 0);
     const delivered = Math.max(sg.delivered, l?.delivered || 0);
     const failed = Math.max(sg.failed, l?.failed || 0);
+    const size = Math.max(sg.size, l?.size || 0);
+    const totalBytes = Math.max(sg.totalBytes || 0, l?.totalBytes || 0, size * total);
+    // v66: a WS delivery event can be fresher than the last poll,
+    // so the larger of the server and local byte counts wins and
+    // the percentage never goes backwards.
+    const sentBytes = Math.min(Math.max(sg.sentBytes || 0, l?.sentBytes || 0), totalBytes || Number.MAX_SAFE_INTEGER);
     return {
       key: sg.key, batchId: sg.batchId || null, name: sg.name,
-      path: sg.path || l?.path, size: Math.max(sg.size, l?.size || 0),
+      path: sg.path || l?.path, size,
       total, delivered, failed,
       sending: Math.max(0, total - delivered - failed),
       at: Math.max(sg.at, l?.at || 0), items: l?.items || [], archived: sg.archived || 0,
+      sentBytes, totalBytes,
     };
   });
   for (const l of local) if (!out.some((g) => g.key === l.key)) out.push(l);
   return out.sort((a, b) => b.at - a.at);
 }
-function deliverySummary(g: { delivered: number; failed: number; sending: number; total: number }) {
+/* QA v66: a poll snapshot taken before a WS delivery event must
+   not replace the fresher local record when it lands after it,
+   or the send percentage flickers backwards. Delivery records
+   only move forward on the server (sent grows, sending becomes
+   delivered/failed), so keeping the larger values is safe. Only
+   records present in the new snapshot are merged, so evicted or
+   sliced-out groups never come back. */
+function mergeNearbyMonotonic(prev: NearbyInfo | null, nb: NearbyInfo): NearbyInfo {
+  if (!prev) return nb;
+  const prevById = new Map(prev.deliveries.filter((d) => d.id).map((d) => [d.id as string, d]));
+  const rank = (s: string) => (s === "sending" ? 0 : 1);
+  const deliveries = nb.deliveries.map((d) => {
+    const p = d.id ? prevById.get(d.id) : undefined;
+    if (!p || (rank(p.status) <= rank(d.status) && (p.sent || 0) <= (d.sent || 0))) return d;
+    const terminal = rank(p.status) > rank(d.status);
+    return {
+      ...d,
+      sent: Math.max(p.sent || 0, d.sent || 0),
+      size: Math.max(p.size || 0, d.size || 0),
+      status: terminal ? p.status : d.status,
+      error: terminal ? p.error : d.error,
+    };
+  });
+  const prevGroups = new Map((prev.deliveryGroups || []).map((g) => [g.key, g]));
+  const deliveryGroups = (nb.deliveryGroups || []).map((g) => {
+    const p = prevGroups.get(g.key);
+    if (!p) return g;
+    return {
+      ...g,
+      delivered: Math.max(g.delivered, p.delivered),
+      failed: Math.max(g.failed, p.failed),
+      sentBytes: Math.max(g.sentBytes || 0, p.sentBytes || 0),
+      totalBytes: Math.max(g.totalBytes || 0, p.totalBytes || 0),
+      size: Math.max(g.size, p.size),
+    };
+  });
+  return { ...nb, deliveries, deliveryGroups };
+}
+function deliveryPct(g: { sentBytes?: number; totalBytes?: number }) {
+  if (!g.totalBytes || g.totalBytes <= 0) return 0;
+  return Math.min(100, Math.floor(((g.sentBytes || 0) / g.totalBytes) * 100));
+}
+function deliverySummary(g: { delivered: number; failed: number; sending: number; total: number; sentBytes?: number; totalBytes?: number }) {
   let t = `${g.delivered}/${g.total} delivered`;
   if (g.failed) t += `, ${g.failed} failed`;
   if (g.sending) t += `, ${g.sending} sending`;
+  if (g.sending && g.totalBytes) t += `, ${deliveryPct(g)}% sent`;
   return t;
+}
+/* v66: live send percentage on the main (Home) screen while this
+   PC is sending to students. Overall percent and MB sent of total
+   for the file, plus one percent row per student. Existing card,
+   bar and row classes only, so dark and light themes both follow
+   the app theme. No em dash in this text. */
+function SendProgressCards({ nearby }: { nearby: NearbyInfo | null }) {
+  const groups = mergedDeliveryGroups(nearby).filter((g) => g.sending > 0);
+  if (!groups.length) return null;
+  return (
+    <>
+      {groups.map((g) => {
+        const pct = deliveryPct(g);
+        const rows = [...g.items].sort((a, b) => a.targetName.localeCompare(b.targetName));
+        return (
+          <div className="card miniCard" key={g.key} style={{ marginBottom: 14 }}>
+            <div className="caps">Sending to {g.total} device{g.total === 1 ? "" : "s"}</div>
+            <div className="fn" title={g.name} style={{ marginTop: 6 }}>{g.name}</div>
+            <div className="rxbar">
+              <span style={{ width: pct + "%" }} />
+            </div>
+            <div className="peerSub" style={{ marginTop: 6 }}>
+              {pct}% sent · {fmtSize(g.sentBytes)} of {fmtSize(g.totalBytes)} · {deliverySummary(g)}
+            </div>
+            {rows.length > 0 && (
+              <div style={{ marginTop: 8, maxHeight: 260, overflowY: "auto" }}>
+                {rows.map((d, i) => {
+                  const size = d.size || g.size;
+                  const rowPct = d.status === "delivered" ? 100 : size > 0 ? Math.min(100, Math.floor(((d.sent || 0) / size) * 100)) : 0;
+                  return (
+                    <div key={d.id || i} style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="peer" style={{ marginTop: 0 }}>{d.targetName}</div>
+                        <div className="rxbar">
+                          <span style={{ width: rowPct + "%" }} />
+                        </div>
+                      </div>
+                      <div className="peer" style={{ marginTop: 0, minWidth: 44, textAlign: "right" }}>
+                        {d.status === "failed" ? "Failed" : rowPct + "%"}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
 }
 function DeliveryGroupRows({ group, nearby, refresh, showToast }: {
   group: DeliveryGroupView; nearby: NearbyInfo | null;
@@ -3642,7 +3754,7 @@ function SettingsView({
       <div className="card setGroup">
         <h3>About</h3>
         <div className="d" style={{ marginBottom: 0 }}>
-          OurDrop v65 · React, Electron, Capacitor and Node.js. Resumable transfers with
+          OurDrop v66 · React, Electron, Capacitor and Node.js. Resumable transfers with
           SHA-256 verification, live WebSocket status and mDNS discovery. Files move only
           inside your own Wi-Fi network; received files are never opened automatically.
         </div>

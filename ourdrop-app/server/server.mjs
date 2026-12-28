@@ -657,7 +657,14 @@ export function startServer({
     if (socket._odId && isImpersonator(ip, socket._odId)) return false;
     if (!isApproved(ip)) return false;
     if (evt.type === "delivery" || evt.type === "approval-needed") return false;
-    if (evt.type.startsWith("clipboard") && receiveOnlyOn() && classroomPcBlocked(socket._odId || null, socket._odKind || null, ip)) return false;
+    // v66: receive-only blocks student SENDING clipboard, never
+    // receiving the teacher item. A receive-only student socket
+    // gets clipboard events only, not peer/received/rx/link events
+    // about other devices.
+    if (classroomOn() && classroomPcBlocked(socket._odId, socket._odKind, ip)) {
+      return evt.type === "clipboard" || evt.type === "clipboard-settings" ||
+        evt.type === "clipboard-delete" || evt.type === "clipboard-clear";
+    }
     return true;
   };
   const emit = (evt) => {
@@ -1112,6 +1119,35 @@ export function startServer({
       req.end();
     });
   }
+
+  // v66 clipboard relay: a copy on this PC (or its paired phone)
+  // must reach linked student PCs, not only this server store.
+  // Server-to-server POST to each linked PC; the relay flag stops
+  // onward relay loops, origin fields are carried so the student
+  // Clipboard view shows who copied. Windows clipboard is never
+  // touched here; the item only lands in the Clipboard view and
+  // the Copy button takes it (existing rule).
+  // QA v66: a PC in classroom mode is the teacher, never a
+  // receive-only student, even if a linked student PC turned
+  // classroom + receive-only on for itself. Without the own-mode
+  // check that one student poisoned the teacher relay to all.
+  const isReceiveOnlyStudent = () =>
+    !classroomOn() && [...linked.values()].some((l) => l.classroom && l.receiveOnly);
+  function relayClipboard(item, onlyId = null) {
+    if (!item || !clipboardAllOn() || !clipboardSyncOn()) return;
+    if (isReceiveOnlyStudent()) return; // student copy does not go out
+    const targets = [...linked.values()]
+      .filter((l) => !l.stale && l.id !== ownId && (!onlyId || l.id === onlyId))
+      .slice(0, 50);
+    for (const t of targets) {
+      httpJson("POST", t.ip, t.port, "/api/clipboard", {
+        text: item.text, relay: true,
+        originId: item.originId || ownId,
+        originName: item.originName || ownName(),
+        originKind: item.originKind || "pc",
+      }, 4000).catch(() => {});
+    }
+  }
   // QA2-2: one link attempt against a candidate PC. The typed code
   // never leaves this PC — only a SPAKE2 proof of it does, fresh
   // per candidate, so a rogue nearby PC captures nothing reusable
@@ -1180,10 +1216,14 @@ export function startServer({
     const key = d.batchId ? d.batchId + "|" + d.name : d.id;
     let g = deliveryArchive.get(key);
     if (!g) {
-      g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, archived: 0, failedItems: [] };
+      g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, archived: 0, failedItems: [], sentBytes: 0, totalBytes: 0 };
       deliveryArchive.set(key, g);
     }
     g.total++; g.archived++;
+    // v66: byte totals survive eviction too, so the send
+    // percentage never drops when detail records are archived.
+    g.totalBytes += d.size || 0;
+    g.sentBytes += d.status === "delivered" ? (d.size || 0) : Math.min(d.sent || 0, d.size || d.sent || 0);
     if (d.status === "delivered") g.delivered++;
     else if (d.status === "failed") { g.failed++; if (g.failedItems.length < 50) g.failedItems.push({ ...d }); }
     else g.sending++;
@@ -1201,22 +1241,32 @@ export function startServer({
   function deliveryGroups() {
     const groups = new Map();
     for (const a of deliveryArchive.values()) {
-      groups.set(a.key, { key: a.key, batchId: a.batchId, name: a.name, path: a.path, size: a.size, total: a.total, delivered: a.delivered, failed: a.failed, sending: a.sending, at: a.at, archived: a.archived });
+      groups.set(a.key, { key: a.key, batchId: a.batchId, name: a.name, path: a.path, size: a.size, total: a.total, delivered: a.delivered, failed: a.failed, sending: a.sending, at: a.at, archived: a.archived, sentBytes: a.sentBytes || 0, totalBytes: a.totalBytes || 0 });
     }
     for (const d of deliveries.values()) {
       const key = d.batchId ? d.batchId + "|" + d.name : d.id;
       let g = groups.get(key);
       if (!g) {
-        g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, archived: 0 };
+        g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, archived: 0, sentBytes: 0, totalBytes: 0 };
         groups.set(key, g);
       }
       g.total++;
+      // v66: live byte totals for the main-PC send percentage.
+      // Queued records have size 0 until their send starts; the
+      // size x total floor below fills their share in once any
+      // record in the group knows the file size.
+      g.totalBytes += d.size || 0;
+      g.sentBytes += d.status === "delivered" ? (d.size || 0) : Math.min(d.sent || 0, d.size || d.sent || 0);
       if (d.status === "delivered") g.delivered++;
       else if (d.status === "failed") g.failed++;
       else g.sending++;
       if (d.size > g.size) g.size = d.size;
       if (d.at > g.at) g.at = d.at;
       if (!g.path && d.path) g.path = d.path;
+    }
+    for (const g of groups.values()) {
+      g.totalBytes = Math.max(g.totalBytes, (g.size || 0) * g.total);
+      if (g.totalBytes > 0) g.sentBytes = Math.min(g.sentBytes, g.totalBytes);
     }
     return [...groups.values()].sort((a, b) => b.at - a.at);
   }
@@ -1239,7 +1289,7 @@ export function startServer({
       // delivery, not a silent throw leaving a stale record.
       const st = fs.statSync(filePath);
       if (!st.isFile()) throw new Error("not a file");
-      rec.size = st.size;
+      rec.size = st.size; push(); // v66: UI percentage gets the total at once
       // QA17: verify the target is still the PC we mean (DHCP reuse
       // could put a different PC at this address).
       if (target.id && !String(target.id).startsWith("ip:")) {
@@ -1285,7 +1335,7 @@ export function startServer({
           if (!(recv > off)) throw new Error("upload made no progress");
           if (recv > off + n || recv > st.size) throw new Error("invalid upload progress");
           off = recv; rec.sent = Math.min(off, st.size);
-          if (Date.now() - lastPush > 400) { lastPush = Date.now(); push(); }
+          if (Date.now() - lastPush > 150) { lastPush = Date.now(); push(); } // v66: smoother main-PC percentage
         }
       } finally { fs.closeSync(fd); }
       // Finalize hashes/moves the file: scale its timeout with size.
@@ -1305,7 +1355,7 @@ export function startServer({
   // No connect code in either (QA10).
   let udpSock = null;
   function announceMsg() {
-    return Buffer.from(JSON.stringify({ app: "OurDrop", id: ownId, name: ownName(), port: server.address()?.port || port, version: 65, classroom: classroomOn(), receiveOnly: receiveOnlyOn() }));
+    return Buffer.from(JSON.stringify({ app: "OurDrop", id: ownId, name: ownName(), port: server.address()?.port || port, version: 66, classroom: classroomOn(), receiveOnly: receiveOnlyOn() }));
   }
   function broadcastUdp(msg) {
     if (!udpSock) return;
@@ -1323,7 +1373,7 @@ export function startServer({
     try { broadcastUdp(announceMsg()); } catch {}
   }
   function mdnsTxt() {
-    return { device: ownName(), app: "OurDrop", id: ownId, version: "65", classroom: classroomOn() ? "1" : "0", receiveOnly: receiveOnlyOn() ? "1" : "0" };
+    return { device: ownName(), app: "OurDrop", id: ownId, version: "66", classroom: classroomOn() ? "1" : "0", receiveOnly: receiveOnlyOn() ? "1" : "0" };
   }
   function republishMdns() {
     // QA10: rename/classroom change must reach discovery (name and
@@ -1463,7 +1513,7 @@ export function startServer({
           // v62: clipboard sync switch (shared setting, default ON).
           clipboardSync: clipboardSyncOn(),
           // v65 multi-device (leftover build field cleaned)
-          version: 65,
+          version: 66,
           ownId,
           ownName: ownName(),
           ips: isLocal ? lanIps() : undefined,
@@ -1509,9 +1559,8 @@ export function startServer({
           noteApprovalNeeded(ip);
           return sendJson(res, { error: "approval_required" }, 403);
         }
-        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip)) {
-          return sendJson(res, { enabled: false, allEnabled: clipboardAllOn(), latest: null, items: [] });
-        }
+        // v66: receive-only student PCs may READ the teacher
+        // clipboard (receiving); posting stays blocked below.
         return sendJson(res, {
           enabled: clipboardSyncOn(),
           allEnabled: clipboardAllOn(),
@@ -1527,14 +1576,25 @@ export function startServer({
         // Sync OFF rejects new items outright (403 clipboard_disabled)
         // — senders treat it as "do not retry until re-enabled".
         if (!clipboardSyncOn()) return sendJson(res, { error: "clipboard_disabled" }, 403);
-        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip)) return sendJson(res, { error: "classroom_clipboard_off" }, 403);
-        if (!isLocal && !rateOk("clip:" + ip, 120)) return sendJson(res, { error: "too_many_requests" }, 429); // SEC flood
         const j = JSON.parse((await readBody(req, 768 * 1024)).toString() || "{}");
+        // v66 relay: a linked teacher PC forwarding its copy is
+        // receiving, not student sending, so receive-only does
+        // not block it. The bypass is ONLY for a linked sender
+        // that is the classroom teacher (its linked record has
+        // classroom true) AND only into a PC that is not itself
+        // the receive-only teacher. QA v66: the classroom flag is
+        // self-declared by the sender PC, so a student turning
+        // classroom mode on for itself must not earn the bypass
+        // into the teacher or trusted origin fields there.
+        const linkedSender = reqId ? linked.get(reqId) : null;
+        const isRelay = j.relay === true && !receiveOnlyOn() && !!(linkedSender && linkedSender.classroom);
+        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip) && !isRelay) return sendJson(res, { error: "classroom_clipboard_off" }, 403);
+        if (!isLocal && !rateOk("clip:" + ip, 120)) return sendJson(res, { error: "too_many_requests" }, 429); // SEC flood
         const text = typeof j.text === "string" ? j.text : "";
         // QA3: origin is derived server-side, never trusted from
         // the body — a headerless/remote caller must not post as
         // this PC (originId/originName spoof). Local = this PC.
-        const originKind = effectiveKind(reqId, reqKind);
+        const originKind = isRelay && (j.originKind === "phone" || j.originKind === "pc") ? j.originKind : effectiveKind(reqId, reqKind);
         const origin = isLocal || originKind === "pc" ? "pc" : "phone";
         if (!text.trim()) return sendJson(res, { error: "empty" }, 400);
         if (Buffer.byteLength(text, "utf8") > CLIP_MAX_BYTES) {
@@ -1543,17 +1603,19 @@ export function startServer({
         // Same text from the same origin as the current latest item
         // is a duplicate (e.g. both ends noticing one copy): accept
         // it without storing or broadcasting a second copy.
-        const originId = reqId || (isLocal ? ownId : null);
+        const originId = isRelay && validId(j.originId) ? j.originId : reqId || (isLocal ? ownId : null);
         const latest = clipItems[0];
         // QA14: same text within a short window is one copy event
         // no matter which device reports it (echo across phones).
         if (latest && latest.text === text && Date.now() - (latest.ts || 0) < 15000) {
           return sendJson(res, { ok: true, item: latest, deduped: true });
         }
-        const item = { id: crypto.randomUUID(), text, origin, originId, originName: reqName || (isLocal ? ownName() : "Phone"), originKind, ts: Date.now() };
+        const relayName = isRelay && typeof j.originName === "string" ? truncateCodePoints(j.originName.trim(), 40) : "";
+        const item = { id: crypto.randomUUID(), text, origin, originId, originName: relayName || reqName || (isLocal ? ownName() : "Phone"), originKind, ts: Date.now() };
         clipItems = [item, ...clipItems].slice(0, CLIP_MAX_ITEMS);
         saveClipboard();
         emit({ type: "clipboard", item });
+        if (!isRelay) relayClipboard(item); // v66: sir copies, students receive
         return sendJson(res, { ok: true, item });
       }
       // The clipboard-sync switch is a SHARED setting like the
@@ -2566,13 +2628,20 @@ export function startServer({
       for (const t of linked.values()) {
         httpJson("GET", t.ip, t.port, "/api/info", null, 3000).then((r) => {
           if (r.status === 200 && r.json?.ownId === t.id) {
+            const wasStale = t.stale;
             t.lastSeen = Date.now(); t.misses = 0; t.stale = false;
             if (r.json.ownName) t.name = r.json.ownName;
             t.classroom = r.json.classroom === true;
             t.receiveOnly = r.json.receiveOnly === true;
+            // QA v66: clipboard watcher gate follows linked PCs;
+            // tell it when one comes back (see linked-stale).
+            if (wasStale) emit({ type: "linked", id: t.id, name: t.name, ip: t.ip });
           } else {
             t.misses = (t.misses || 0) + 1;
-            if (t.misses >= 3 || Date.now() - t.lastSeen > 15000) t.stale = true;
+            if ((t.misses >= 3 || Date.now() - t.lastSeen > 15000) && !t.stale) {
+              t.stale = true;
+              emit({ type: "linked-stale", id: t.id, name: t.name, ip: t.ip });
+            }
           }
         }).catch(() => {});
       }
@@ -2608,7 +2677,7 @@ export function startServer({
           if (bind) bind.lastSeen = Math.max(bind.lastSeen, entry.lastSeen);
         }
         dlog(`peer-left key=${entry.key} name=${entry.name} ip=${entry.ip} silentMs=${silent}`);
-        emit({ type: "peer-left", key: entry.key, ip: entry.ip, name: entry.name, silentMs: silent });
+        emit({ type: "peer-left", key: entry.key, ids: [...entry.ids], ip: entry.ip, name: entry.name, silentMs: silent });
       }
     }
     for (const [bid, bind] of [...idBinding]) {

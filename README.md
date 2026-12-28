@@ -9,14 +9,14 @@
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-.deb-FCC624?style=for-the-badge&logo=linux&logoColor=black)
-![Version](https://img.shields.io/badge/Version-v65-0e7490?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-latest-0e7490?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
 <br/>
 
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-Setup-v65.exe"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_WINDOWS-Setup_v65-0e7490?style=for-the-badge" alt="Download OurDrop Setup for Windows"/></a>
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-v65.apk"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_THE_ANDROID_APP-v65-3DDC84?style=for-the-badge" alt="Download OurDrop for Android"/></a>
-<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-v65-linux.deb"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_LINUX-.deb_v65-FCC624?style=for-the-badge" alt="Download OurDrop for Linux"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/latest/download/OurDrop-Setup.exe"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_WINDOWS-Latest_version-0e7490?style=for-the-badge" alt="Download OurDrop Setup for Windows"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/latest/download/OurDrop.apk"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_THE_ANDROID_APP-Latest_version-3DDC84?style=for-the-badge" alt="Download OurDrop for Android"/></a>
+<a href="https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/latest/download/OurDrop-linux.deb"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD_FOR_LINUX-.deb_Latest_version-FCC624?style=for-the-badge" alt="Download OurDrop for Linux"/></a>
 
 **Move files between your PCs and Android phones over your own Wi-Fi. No internet, no login, no cables, nothing uploaded anywhere.**
 
@@ -156,6 +156,12 @@ PC on a cable and phone on Wi-Fi? The address and connection state still show up
 </tr>
 </table>
 
+## ✨ New in v66
+
+- **Send percentage on the main PC**: sending to student PCs now shows a live progress card on Home with the overall percent, how many MB have gone, and each student percent.
+- **Teacher clipboard reaches the class**: text the teacher copies now goes to the linked student PCs too, in their Clipboard view, ready with the Copy button. Receive-only students still cannot send, and copies made while sync was off are never sent later. Only copies after sync is turned on go out.
+- **Latest version download**: the website download buttons always give the latest release, with no version number to update.
+
 ## ✨ New in v65
 
 - **Starts with your PC**: OurDrop opens in the tray when the PC turns on, like it used to. There is no setting for it anymore. If you do not want it, turn it off in Windows Task Manager under Startup apps.
@@ -193,13 +199,13 @@ Files land in Downloads on the phone / the shared folder on the PC  ✓
 
 A quick look under the hood: the PC runs a small Node.js server with no dependencies (plain HTTP, plus a hand-written WebSocket for live progress). The Android app is native, and its WebView shows the same React UI as the PC. That UI is bundled inside the APK, so the app opens straight to the dashboard even before you connect to anything.
 
-## ⬇️ Download: v65
+## ⬇️ Download: latest version
 
 | Platform | File | Notes |
 |---|---|---|
-| 🪟 **Windows 10/11** | [**OurDrop-Setup-v65.exe**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-Setup-v65.exe) | Installer with Start Menu + Desktop shortcuts, starts in the tray |
-| 🤖 **Android 7.0+** | [**OurDrop-v65.apk**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-v65.apk) | Sideload. Android asks once to allow the install |
-| 🐧 **Linux (Debian/Ubuntu)** | [**OurDrop-v65-linux.deb**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/download/v65/OurDrop-v65-linux.deb) | `sudo dpkg -i OurDrop-v65-linux.deb` |
+| 🪟 **Windows 10/11** | [**OurDrop-Setup.exe**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/latest/download/OurDrop-Setup.exe) | Installer with Start Menu + Desktop shortcuts, starts in the tray |
+| 🤖 **Android 7.0+** | [**OurDrop.apk**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/latest/download/OurDrop.apk) | Sideload. Android asks once to allow the install |
+| 🐧 **Linux (Debian/Ubuntu)** | [**OurDrop-linux.deb**](https://github.com/Ali-Emam-Rabbi/OurDrop-Software-Project/releases/latest/download/OurDrop-linux.deb) | `sudo dpkg -i OurDrop-linux.deb` |
 
 Want a quick look first? Visit the [OurDrop website](https://aliemamrabbi-ourdrop.static.hf.space/). Found a problem, or have an idea? Email us at [ourdropcompany@gmail.com](mailto:ourdropcompany@gmail.com) and tell us what happened.
 
@@ -207,10 +213,10 @@ Want a quick look first? Visit the [OurDrop website](https://aliemamrabbi-ourdro
 
 | Version | Status | Details |
 |---|---|---|
-| 📱 **Android** | ✅ **v65** (65.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
-| 🖥️ **PC** | ✅ **v65.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
+| 📱 **Android** | ✅ **v66** (66.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
+| 🖥️ **PC** | ✅ **v66.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
 
-OurDrop started as a small Python prototype (v1), got a full React, Electron and native Android rewrite at v9, and has been tested on real devices at every step since. This is v65.
+OurDrop started as a small Python prototype (v1), got a full React, Electron and native Android rewrite at v9, and has been tested on real devices at every step since. This is v66.
 
 ## 🗂 What's inside
 
@@ -235,7 +241,7 @@ OurDrop-Software-Project/
 └── README.md               · you are here
 ```
 
-> **A note on binary assets:** this Git repository holds the text source. Binary assets (the developer photos, the General Sans fonts, the app icons, the Android launcher/resource images and fonts, and the ZXing jar) travel with the **full source archive (`OurDrop-Software-Project-65-source.zip`)** shared alongside the downloads above, because they cannot be stored in this repository. Everything else regenerates from what is here: `npm run build` rebuilds `dist/`, and `build-manual.sh` re-bundles the web UI into the APK.
+> **A note on binary assets:** this Git repository holds the text source. Binary assets (the developer photos, the General Sans fonts, the app icons, the Android launcher/resource images and fonts, and the ZXing jar) travel with the **full source archive (`OurDrop-Software-Project-66-source.zip`)** shared alongside the downloads above, because they cannot be stored in this repository. Everything else regenerates from what is here: `npm run build` rebuilds `dist/`, and `build-manual.sh` re-bundles the web UI into the APK.
 
 ## 🛠 Tech stack
 
