@@ -47,7 +47,7 @@ for (const grp of g) {
 check("QA-H expand rows 40/40 for all 16 groups", rowsOk === 16, rowsOk + "/16");
 check("QA-H failed student visible with Re-send path in all 16 groups", failedVisible === 16, failedVisible + "/16");
 // UI data path: mergedDeliveryGroups uses server groups.
-const app = fs.readFileSync("OurDrop-Software-Project-65/ourdrop-app/src/App.tsx", "utf8");
+const app = fs.readFileSync("OurDrop-Software-Project-67/ourdrop-app/src/App.tsx", "utf8");
 check("QA-H UI counts from server deliveryGroups", app.includes("mergedDeliveryGroups") && app.includes("nearby.deliveryGroups"));
 check("QA-H UI no longer groups history from sliced detail",
   !app.includes("groupDeliveries(nearby.deliveries).slice") && !app.includes("nearby ? groupDeliveries(nearby.deliveries)"));

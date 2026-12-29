@@ -5,7 +5,7 @@ const phone=client("127.0.0.2","ph1","Phone One");
 const local=client("127.0.0.1","ui","PC","pc");
 // info
 let info=await phone.get(pc.url,"/api/info");
-check("info ok v65, no leftover build field", info.status===200 && info.json.version===65 && info.json.build===undefined && !!info.json.ownId);
+check("info ok v67, no leftover build field", info.status===200 && info.json.version===67 && info.json.build===undefined && !!info.json.ownId);
 // phone -> PC chunked
 const buf=crypto.randomBytes(1500000);
 const up=await phone.upload(pc.url,"photo.jpg",buf);

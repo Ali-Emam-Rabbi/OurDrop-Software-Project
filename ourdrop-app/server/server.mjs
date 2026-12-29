@@ -22,15 +22,37 @@ export function settingsPath(baseDir) {
   return path.join(baseDir, "ourdrop-settings.json");
 }
 export function loadSettings(baseDir) {
+  const file = settingsPath(baseDir);
   try {
-    return JSON.parse(fs.readFileSync(settingsPath(baseDir), "utf8"));
-  } catch {
+    const j = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (j && typeof j === "object" && !Array.isArray(j)) return j;
+    throw new Error("settings is not an object");
+  } catch (e) {
+    // v67: a corrupt settings file must not silently reset the
+    // device identity and every preference. Keep the corrupt copy
+    // for support and recover the last good backup when present.
+    try {
+      if (fs.existsSync(file)) {
+        const bak = JSON.parse(fs.readFileSync(file + ".bak", "utf8"));
+        if (bak && typeof bak === "object" && !Array.isArray(bak)) return bak;
+      }
+    } catch {}
+    try {
+      if (fs.existsSync(file) && fs.statSync(file).size > 0) {
+        const keep = file + ".corrupt";
+        if (!fs.existsSync(keep)) fs.copyFileSync(file, keep);
+      }
+    } catch {}
     return {};
   }
 }
 export function saveSettings(baseDir, s) {
   try {
-    fs.writeFileSync(settingsPath(baseDir), JSON.stringify(s, null, 2));
+    const file = settingsPath(baseDir);
+    const tmp = file + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+    fs.renameSync(tmp, file); // v67: atomic, a crash never halves it
+    try { fs.copyFileSync(file, file + ".bak"); } catch {}
   } catch {}
 }
 
@@ -228,10 +250,35 @@ function pakeRespond(code, Xhex, connectorId, serverId) {
   return { Y: Yhex, expectedConfirm: conf.connector, serverConfirm: conf.server };
 }
 
-function safeName(raw) {
-  let n = decodeURIComponent(String(raw || "file")).replace(/\\/g, "/");
-  n = n.split("/").pop().trim();
+// v67: filename safety. Percent-decoding only when the caller got
+// the name from a URL path (JSON/query names are already decoded,
+// decoding them again mangles a real "100%20done.txt"). A literal
+// "%" must never throw. Windows reserved names, illegal characters
+// and trailing dots/spaces are neutralised, and long names (Bangla
+// included) are truncated by grapheme within the 255-byte limit,
+// keeping the extension.
+export function safeName(raw, opts = {}) {
+  let n = String(raw || "file");
+  if (opts.decode) { try { n = decodeURIComponent(n); } catch {} }
+  n = n.replace(/\\/g, "/").split("/").pop().trim();
+  n = n.replace(/[<>:"|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "").replace(/^\.+/, "").trim();
   if (!n || n === "." || n === "..") n = "file";
+  const dot = n.lastIndexOf(".");
+  const stem = dot > 0 ? n.slice(0, dot) : n;
+  const ext = dot > 0 ? n.slice(dot) : "";
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) n = stem + "_" + ext;
+  const byteLen = (v) => Buffer.byteLength(v, "utf8");
+  if (byteLen(n) > 255) {
+    const keepExt = byteLen(ext) <= 32 ? ext : "";
+    let base = keepExt ? n.slice(0, n.length - ext.length) : n;
+    const seg = (() => { try { return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(base)].map((x) => x.segment); } catch { return [...base]; } })();
+    base = "";
+    for (const g of seg) {
+      if (byteLen(base + g + keepExt) > 255) break;
+      base += g;
+    }
+    n = (base.replace(/[. ]+$/, "") || "file") + keepExt;
+  }
   return n;
 }
 function dedupe(dir, name) {
@@ -240,10 +287,22 @@ function dedupe(dir, name) {
   const ext = path.extname(name);
   const base = name.slice(0, name.length - ext.length);
   for (let i = 1; i < 10000; i++) {
-    p = path.join(dir, `${base} (${i})${ext}`);
+    const suffix = ` (${i})`;
+    let b = base;
+    while (Buffer.byteLength(b + suffix + ext, "utf8") > 255 && b.length) b = [...b].slice(0, -1).join("");
+    p = path.join(dir, b + suffix + ext);
     if (!fs.existsSync(p)) return p;
   }
   return p;
+}
+// v67: finalizes run one at a time. Ten students sending the same
+// name at once used to race the identical check, dedupe and rename,
+// and one file could overwrite another.
+let finalizeChain = Promise.resolve();
+function withFinalizeLock(fn) {
+  const run = finalizeChain.then(fn, fn);
+  finalizeChain = run.catch(() => {});
+  return run;
 }
 function sha256File(fp) {
   return new Promise((resolve, reject) => {
@@ -979,7 +1038,7 @@ export function startServer({
     for (const [id, rec] of [...pendingLinksIn]) {
       if (isApproved(rec.ip)) {
         pendingLinksIn.delete(id);
-        linked.set(id, { ...rec, lastSeen: Date.now(), stale: false, misses: 0 });
+        linked.set(id, { ...rec, joinedAt: rec.joinedAt || Date.now(), lastSeen: Date.now(), stale: false, misses: 0 });
         emit({ type: "linked", id, name: rec.name, ip: rec.ip });
       }
     }
@@ -1133,19 +1192,59 @@ export function startServer({
   // check that one student poisoned the teacher relay to all.
   const isReceiveOnlyStudent = () =>
     !classroomOn() && [...linked.values()].some((l) => l.classroom && l.receiveOnly);
+  // v67: relay jobs retry with backoff instead of one fire-and-
+  // forget shot (a student PC busy/offline for a few seconds used
+  // to miss the copy forever). The item id is stable across the
+  // relay, so a retry that lands twice dedupes on the student, and
+  // delete/clear can name the same item there.
+  const relayJobs = new Map(); // jobKey -> {targetId, body, tries, timer}
+  function relayPost(targetId, body, jobKey) {
+    if (relayJobs.has(jobKey)) return;
+    const job = { targetId, body, tries: 0, timer: null };
+    relayJobs.set(jobKey, job);
+    const attempt = async () => {
+      const t = linked.get(targetId);
+      const syncBlocked = !clipboardSyncOn() && !body.allowSyncOff;
+      if (!t || t.stale || !clipboardAllOn() || syncBlocked || isReceiveOnlyStudent()) {
+        // Keep the job while the student is merely stale; drop it
+        // when sync/all is off or the student is gone for good.
+        if (!t || !clipboardAllOn() || syncBlocked || isReceiveOnlyStudent() || ++job.tries > 12) {
+          relayJobs.delete(jobKey); return;
+        }
+        job.timer = setTimeout(attempt, 5000); job.timer.unref?.(); return;
+      }
+      const r = await httpJson("POST", t.ip, t.port, body.path, body.payload, 4000).catch(() => ({ status: 0 }));
+      if (r.status === 200 || r.status === 404) { relayJobs.delete(jobKey); return; }
+      if (++job.tries > 12) { relayJobs.delete(jobKey); return; }
+      job.timer = setTimeout(attempt, Math.min(30000, 2000 * job.tries)); job.timer.unref?.();
+    };
+    attempt();
+  }
   function relayClipboard(item, onlyId = null) {
     if (!item || !clipboardAllOn() || !clipboardSyncOn()) return;
     if (isReceiveOnlyStudent()) return; // student copy does not go out
     const targets = [...linked.values()]
-      .filter((l) => !l.stale && l.id !== ownId && (!onlyId || l.id === onlyId))
+      .filter((l) => l.id !== ownId && (!onlyId || l.id === onlyId))
       .slice(0, 50);
     for (const t of targets) {
-      httpJson("POST", t.ip, t.port, "/api/clipboard", {
-        text: item.text, relay: true,
+      relayPost(t.id, { path: "/api/clipboard", payload: {
+        text: item.text, relay: true, clipId: item.id,
         originId: item.originId || ownId,
         originName: item.originName || ownName(),
         originKind: item.originKind || "pc",
-      }, 4000).catch(() => {});
+      } }, "clip|" + item.id + "|" + t.id);
+    }
+  }
+  function relayClipboardDelete(id) {
+    if (!clipboardAllOn() || isReceiveOnlyStudent()) return;
+    for (const t of [...linked.values()].filter((l) => l.id !== ownId).slice(0, 50)) {
+      relayPost(t.id, { path: "/api/clipboard-delete", allowSyncOff: true, payload: { id, relay: true } }, "clipdel|" + id + "|" + t.id);
+    }
+  }
+  function relayClipboardClear() {
+    if (!clipboardAllOn() || isReceiveOnlyStudent()) return;
+    for (const t of [...linked.values()].filter((l) => l.id !== ownId).slice(0, 50)) {
+      relayPost(t.id, { path: "/api/clipboard-clear", allowSyncOff: true, payload: { relay: true } }, "clipclear|" + Date.now() + "|" + t.id);
     }
   }
   // QA2-2: one link attempt against a candidate PC. The typed code
@@ -1188,11 +1287,15 @@ export function startServer({
       job().finally(() => { sendActive--; pumpSendQueue(); });
     }
   }
+  // v67: one group per FILE in a batch. Two different files with
+  // the same name in one send used to merge into one group, so the
+  // percent mixed both files and Re-send resent the first path.
+  const deliveryKey = (d) => d.batchId ? d.batchId + "|" + (d.fileId || d.name) : d.id;
   function sendFileToPc(target, filePath, name, batch = null) {
     if (sendQueue.length + sendActive >= MAX_SEND_QUEUE) return Promise.resolve({ ok: false, error: "queue_full" }); // v65 honest reject, caller counts it
     // v65: batchId+batchTotal group one file sent to many devices
     // into ONE history entry (2 files x 40 students = 2 entries).
-    const rec = { id: crypto.randomUUID(), batchId: batch?.id || null, batchTotal: batch?.total || 1, targetId: target.id, targetName: target.name, name, path: filePath, size: 0, sent: 0, status: "sending", at: Date.now(), error: "" };
+    const rec = { id: crypto.randomUUID(), batchId: batch?.id || null, fileId: batch?.fileId || null, batchTotal: batch?.total || 1, targetId: target.id, targetName: target.name, name, path: filePath, size: 0, sent: 0, status: "sending", started: false, cancelled: false, at: Date.now(), error: "" };
     deliveries.set(rec.id, rec);
     // Evict oldest finished records past 5000, in one pass and only
     // once well past the cap, so a 10000-job batch stays O(n).
@@ -1205,7 +1308,10 @@ export function startServer({
     const push = () => emit({ type: "delivery", delivery: { ...rec } });
     push();
     return new Promise((resolve) => {
-      sendQueue.push(async () => { resolve(await runSendToPc(target, filePath, name, rec, push)); });
+      sendQueue.push(async () => {
+        if (rec.cancelled) { rec.status = "cancelled"; rec.at = Date.now(); push(); resolve(rec); return; }
+        resolve(await runSendToPc(target, filePath, name, rec, push));
+      });
       pumpSendQueue();
     });
   }
@@ -1213,10 +1319,10 @@ export function startServer({
   // Failed records are kept whole (a group has at most 50 targets,
   // so this stays bounded); delivered ones only as counts.
   function archiveDelivery(d) {
-    const key = d.batchId ? d.batchId + "|" + d.name : d.id;
+    const key = deliveryKey(d);
     let g = deliveryArchive.get(key);
     if (!g) {
-      g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, archived: 0, failedItems: [], sentBytes: 0, totalBytes: 0 };
+      g = { key, batchId: d.batchId || null, fileId: d.fileId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, cancelled: 0, sending: 0, at: d.at, archived: 0, failedItems: [], sentBytes: 0, totalBytes: 0 };
       deliveryArchive.set(key, g);
     }
     g.total++; g.archived++;
@@ -1226,6 +1332,7 @@ export function startServer({
     g.sentBytes += d.status === "delivered" ? (d.size || 0) : Math.min(d.sent || 0, d.size || d.sent || 0);
     if (d.status === "delivered") g.delivered++;
     else if (d.status === "failed") { g.failed++; if (g.failedItems.length < 50) g.failedItems.push({ ...d }); }
+    else if (d.status === "cancelled") g.cancelled++;
     else g.sending++;
     if (d.size > g.size) g.size = d.size;
     if (d.at > g.at) g.at = d.at;
@@ -1241,13 +1348,13 @@ export function startServer({
   function deliveryGroups() {
     const groups = new Map();
     for (const a of deliveryArchive.values()) {
-      groups.set(a.key, { key: a.key, batchId: a.batchId, name: a.name, path: a.path, size: a.size, total: a.total, delivered: a.delivered, failed: a.failed, sending: a.sending, at: a.at, archived: a.archived, sentBytes: a.sentBytes || 0, totalBytes: a.totalBytes || 0 });
+      groups.set(a.key, { key: a.key, batchId: a.batchId, fileId: a.fileId || null, name: a.name, path: a.path, size: a.size, total: a.total, delivered: a.delivered, failed: a.failed, cancelled: a.cancelled || 0, sending: a.sending, at: a.at, archived: a.archived, sentBytes: a.sentBytes || 0, totalBytes: a.totalBytes || 0 });
     }
     for (const d of deliveries.values()) {
-      const key = d.batchId ? d.batchId + "|" + d.name : d.id;
+      const key = deliveryKey(d);
       let g = groups.get(key);
       if (!g) {
-        g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, archived: 0, sentBytes: 0, totalBytes: 0 };
+        g = { key, batchId: d.batchId || null, fileId: d.fileId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, cancelled: 0, sending: 0, at: d.at, archived: 0, sentBytes: 0, totalBytes: 0 };
         groups.set(key, g);
       }
       g.total++;
@@ -1259,6 +1366,7 @@ export function startServer({
       g.sentBytes += d.status === "delivered" ? (d.size || 0) : Math.min(d.sent || 0, d.size || d.sent || 0);
       if (d.status === "delivered") g.delivered++;
       else if (d.status === "failed") g.failed++;
+      else if (d.status === "cancelled") g.cancelled++;
       else g.sending++;
       if (d.size > g.size) g.size = d.size;
       if (d.at > g.at) g.at = d.at;
@@ -1274,17 +1382,19 @@ export function startServer({
   // failed records, so every failed student stays visible with
   // Re-send even after detail eviction.
   function deliveryItems(batchId, name, key) {
-    const match = (d) => key ? (d.batchId ? d.batchId + "|" + d.name : d.id) === key
+    const match = (d) => key ? deliveryKey(d) === key
       : d.batchId === batchId && d.name === name;
     const byId = new Map();
     const archKey = key || (batchId ? batchId + "|" + name : null);
     const arch = archKey ? deliveryArchive.get(archKey) : null;
     if (arch) for (const d of arch.failedItems) byId.set(d.id, { ...d });
     for (const d of deliveries.values()) if (match(d)) byId.set(d.id, { ...d });
-    return [...byId.values()].sort((a, b) => a.at - b.at).slice(0, 100);
+    return [...byId.values()].sort((a, b) => a.at - b.at).slice(0, 1000);
   }
   async function runSendToPc(target, filePath, name, rec, push) {
+    rec.started = true;
     try {
+      if (rec.cancelled) throw new Error("cancelled");
       // QA17: stat inside try — a missing file is a visible failed
       // delivery, not a silent throw leaving a stale record.
       const st = fs.statSync(filePath);
@@ -1298,6 +1408,7 @@ export function startServer({
         if (info.json.ownId !== target.id) throw new Error("a different PC is at that address now");
         if (info.json.ownName) rec.targetName = info.json.ownName;
       }
+      if (rec.cancelled) throw new Error("cancelled");
       const init = await httpJson("POST", target.ip, target.port, "/api/upload/init", { name, size: st.size });
       if (init.status !== 200 || !init.json?.id) throw new Error(init.json?.error || ("connect failed (" + init.status + ")"));
       const id = init.json.id;
@@ -1307,6 +1418,7 @@ export function startServer({
       const maxIter = Math.ceil(st.size / CH) + 100;
       try {
         for (let iter = 0; off < st.size; iter++) {
+          if (rec.cancelled) throw new Error("cancelled");
           // QA17: never loop forever on no progress.
           if (iter > maxIter) throw new Error("upload made no progress");
           const n = fs.readSync(fd, buf, 0, Math.min(CH, st.size - off), off);
@@ -1325,6 +1437,7 @@ export function startServer({
             const deadline = setTimeout(() => { try { req.destroy(); } catch {} finish({ status: 0, json: null }); }, 35000);
             req.on("timeout", () => { req.destroy(); finish({ status: 0, json: null }); });
             req.on("error", () => finish({ status: 0, json: null }));
+            rec._abort = () => { try { req.destroy(); } catch {} finish({ status: 0, json: null }); };
             req.write(chunk); req.end();
           });
           if (r.status !== 200) throw new Error(r.json?.error || ("chunk failed (" + r.status + ")"));
@@ -1340,22 +1453,29 @@ export function startServer({
       } finally { fs.closeSync(fd); }
       // Finalize hashes/moves the file: scale its timeout with size.
       const finTimeout = Math.min(600000, 60000 + Math.ceil(st.size / 1048576) * 2000);
+      if (rec.cancelled) throw new Error("cancelled");
       const fin = await httpJson("POST", target.ip, target.port, "/api/upload/finalize", { id }, finTimeout);
+      if (rec.cancelled) throw new Error("cancelled");
       if (fin.status !== 200) throw new Error(fin.json?.error || "finalize failed");
       // QA2-9: delivered only when finalize confirms the full size.
       if (Number(fin.json?.size) !== st.size) throw new Error("finalize size mismatch");
       rec.sent = st.size; rec.status = "delivered"; rec.at = Date.now(); push();
       return rec;
     } catch (e) {
-      rec.status = "failed"; rec.error = String(e.message || e); rec.at = Date.now(); push();
+      if (rec.cancelled || String(e.message || e) === "cancelled") {
+        rec.status = "cancelled"; rec.error = "Cancelled";
+      } else {
+        rec.status = "failed"; rec.error = String(e.message || e);
+      }
+      rec.at = Date.now(); push();
       return rec;
-    }
+    } finally { delete rec._abort; }
   }
   // Lightweight discovery announce (UDP broadcast, 5s) + mDNS TXT.
   // No connect code in either (QA10).
   let udpSock = null;
   function announceMsg() {
-    return Buffer.from(JSON.stringify({ app: "OurDrop", id: ownId, name: ownName(), port: server.address()?.port || port, version: 66, classroom: classroomOn(), receiveOnly: receiveOnlyOn() }));
+    return Buffer.from(JSON.stringify({ app: "OurDrop", id: ownId, name: ownName(), port: server.address()?.port || port, version: 67, classroom: classroomOn(), receiveOnly: receiveOnlyOn() }));
   }
   function broadcastUdp(msg) {
     if (!udpSock) return;
@@ -1373,7 +1493,7 @@ export function startServer({
     try { broadcastUdp(announceMsg()); } catch {}
   }
   function mdnsTxt() {
-    return { device: ownName(), app: "OurDrop", id: ownId, version: "66", classroom: classroomOn() ? "1" : "0", receiveOnly: receiveOnlyOn() ? "1" : "0" };
+    return { device: ownName(), app: "OurDrop", id: ownId, version: "67", classroom: classroomOn() ? "1" : "0", receiveOnly: receiveOnlyOn() ? "1" : "0" };
   }
   function republishMdns() {
     // QA10: rename/classroom change must reach discovery (name and
@@ -1513,7 +1633,7 @@ export function startServer({
           // v62: clipboard sync switch (shared setting, default ON).
           clipboardSync: clipboardSyncOn(),
           // v65 multi-device (leftover build field cleaned)
-          version: 66,
+          version: 67,
           ownId,
           ownName: ownName(),
           ips: isLocal ? lanIps() : undefined,
@@ -1561,11 +1681,22 @@ export function startServer({
         }
         // v66: receive-only student PCs may READ the teacher
         // clipboard (receiving); posting stays blocked below.
+        // v67 privacy: a linked student PC only ever sees items
+        // copied after it joined, and nothing while sync or
+        // clipboard-to-all is off. History from before it joined
+        // (including copies from a sync-off period) is not readable
+        // by a late joiner. The paired phone keeps the full list.
+        let items = clipItems;
+        const linkedReq = reqId ? linked.get(reqId) : null;
+        if (linkedReq && effectiveKind(reqId, reqKind) === "pc" && !isLocal) {
+          if (!clipboardSyncOn() || !clipboardAllOn()) items = [];
+          else if (linkedReq.joinedAt) items = clipItems.filter((it) => (it.ts || 0) >= linkedReq.joinedAt);
+        }
         return sendJson(res, {
           enabled: clipboardSyncOn(),
           allEnabled: clipboardAllOn(),
-          latest: clipItems[0] || null,
-          items: clipItems,
+          latest: items[0] || null,
+          items,
         });
       }
       if (p === "/api/clipboard" && req.method === "POST") {
@@ -1587,8 +1718,16 @@ export function startServer({
         // classroom mode on for itself must not earn the bypass
         // into the teacher or trusted origin fields there.
         const linkedSender = reqId ? linked.get(reqId) : null;
-        const isRelay = j.relay === true && !receiveOnlyOn() && !!(linkedSender && linkedSender.classroom);
-        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip) && !isRelay) return sendJson(res, { error: "classroom_clipboard_off" }, 403);
+        // v67: a relay is only trusted INTO a student PC (this PC
+        // is not itself the classroom teacher). A student turning
+        // classroom mode on for itself can no longer spoof relay
+        // origin fields into the teacher. Two-way class: a linked
+        // student PC may post its OWN copy directly (server-derived
+        // origin below) and it relays on to the other students;
+        // receive-only still blocks student sending entirely.
+        const isRelay = j.relay === true && !classroomOn() && !receiveOnlyOn() && !!linkedSender;
+        const twoWayStudent = classroomOn() && !receiveOnlyOn() && !!linkedSender && j.relay !== true;
+        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip) && !isRelay && !twoWayStudent) return sendJson(res, { error: "classroom_clipboard_off" }, 403);
         if (!isLocal && !rateOk("clip:" + ip, 120)) return sendJson(res, { error: "too_many_requests" }, 429); // SEC flood
         const text = typeof j.text === "string" ? j.text : "";
         // QA3: origin is derived server-side, never trusted from
@@ -1611,7 +1750,13 @@ export function startServer({
           return sendJson(res, { ok: true, item: latest, deduped: true });
         }
         const relayName = isRelay && typeof j.originName === "string" ? truncateCodePoints(j.originName.trim(), 40) : "";
-        const item = { id: crypto.randomUUID(), text, origin, originId, originName: relayName || reqName || (isLocal ? ownName() : "Phone"), originKind, ts: Date.now() };
+        // v67: stable id across relay + dedupe a retried relay.
+        const clipId = isRelay && typeof j.clipId === "string" && /^[A-Za-z0-9-]{8,64}$/.test(j.clipId) ? j.clipId : null;
+        if (clipId) {
+          const dup = clipItems.find((it) => it.id === clipId);
+          if (dup) return sendJson(res, { ok: true, item: dup, deduped: true });
+        }
+        const item = { id: clipId || crypto.randomUUID(), text, origin, originId, originName: relayName || (isLocal ? ownName() : reqName || "Phone"), originKind, ts: Date.now() };
         clipItems = [item, ...clipItems].slice(0, CLIP_MAX_ITEMS);
         saveClipboard();
         emit({ type: "clipboard", item });
@@ -1649,14 +1794,17 @@ export function startServer({
           noteApprovalNeeded(ip);
           return sendJson(res, { error: "approval_required" }, 403);
         }
-        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip)) return sendJson(res, { error: "classroom_clipboard_off" }, 403);
         const j = JSON.parse((await readBody(req)).toString() || "{}");
+        const linkedSender = reqId ? linked.get(reqId) : null;
+        const isRelayDel = j.relay === true && !classroomOn() && !!linkedSender;
+        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip) && !isRelayDel) return sendJson(res, { error: "classroom_clipboard_off" }, 403);
         const id = typeof j.id === "string" ? j.id : "";
         const idx = clipItems.findIndex((it) => it.id === id);
         if (idx < 0) return sendJson(res, { error: "not_found" }, 404);
         clipItems.splice(idx, 1);
         saveClipboard();
         emit({ type: "clipboard-delete", id });
+        if (!isRelayDel) relayClipboardDelete(id); // v67: delete reaches students too
         return sendJson(res, { ok: true, id });
       }
       if (p === "/api/clipboard-clear" && req.method === "POST") {
@@ -1664,10 +1812,14 @@ export function startServer({
           noteApprovalNeeded(ip);
           return sendJson(res, { error: "approval_required" }, 403);
         }
-        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip)) return sendJson(res, { error: "classroom_clipboard_off" }, 403);
+        const j = JSON.parse((await readBody(req)).toString() || "{}");
+        const linkedSender = reqId ? linked.get(reqId) : null;
+        const isRelayClear = j.relay === true && !classroomOn() && !!linkedSender;
+        if (classroomOn() && classroomPcBlocked(reqId, reqKind, ip) && !isRelayClear) return sendJson(res, { error: "classroom_clipboard_off" }, 403);
         clipItems = [];
         saveClipboard();
         emit({ type: "clipboard-clear" });
+        if (!isRelayClear) relayClipboardClear(); // v67
         return sendJson(res, { ok: true });
       }
       // ----- v64 multi-device routes -----
@@ -1821,9 +1973,9 @@ export function startServer({
         } else if (pendingLinksIn.has(id)) {
           const rec = pendingLinksIn.get(id); // QA2-8: original fields
           pendingLinksIn.delete(id);
-          linked.set(id, { ...rec, lastSeen: Date.now(), stale: false, misses: 0 });
+          linked.set(id, { ...rec, joinedAt: rec.joinedAt || Date.now(), lastSeen: Date.now(), stale: false, misses: 0 });
         } else {
-          linked.set(id, { id, name, ip, port: linkPort, classroom: sess.classroom, receiveOnly: sess.receiveOnly, lastSeen: Date.now(), stale: false, misses: 0 });
+          linked.set(id, { id, name, ip, port: linkPort, classroom: sess.classroom, receiveOnly: sess.receiveOnly, joinedAt: Date.now(), lastSeen: Date.now(), stale: false, misses: 0 });
         }
         emit({ type: "linked", id, name: linked.get(id).name, ip });
         return sendJson(res, { ok: true, ownId, ownName: ownName(), classroom: classroomOn(), receiveOnly: receiveOnlyOn(), serverConfirm: sess.serverConfirm });
@@ -1851,7 +2003,7 @@ export function startServer({
           if (r.status === 200 && r.json?.ownId) {
             target.id = r.json.ownId; target.name = r.json.ownName || target.name;
             pendingLinksOut.delete(target.id);
-            linked.set(target.id, { id: target.id, name: target.name, ip: target.ip, port: target.port, classroom: r.json.classroom === true, receiveOnly: r.json.receiveOnly === true, lastSeen: Date.now(), stale: false, misses: 0 });
+            linked.set(target.id, { id: target.id, name: target.name, ip: target.ip, port: target.port, classroom: r.json.classroom === true, receiveOnly: r.json.receiveOnly === true, joinedAt: (linked.get(target.id)?.joinedAt) || Date.now(), lastSeen: Date.now(), stale: false, misses: 0 });
             emit({ type: "linked", id: target.id, name: target.name, ip: target.ip });
             return sendJson(res, { ok: true, target: { id: target.id, name: target.name, ip: target.ip, port: target.port } });
           }
@@ -1874,7 +2026,12 @@ export function startServer({
         // or same ip:port when no id) so one student never gets the
         // same file twice from one send.
         const seenTargets = new Set();
-        const targets = (Array.isArray(j.targets) ? j.targets : []).filter((t) => t && typeof t === "object").filter((t) => {
+        const rawTargets = (Array.isArray(j.targets) ? j.targets : []).filter((t) => t && typeof t === "object");
+        // v67: the same PC as a real id AND as an ip: id is one
+        // device; the real id wins, the ip: copy is dropped.
+        const realAddrs = new Set(rawTargets.filter((t) => t.id && !String(t.id).startsWith("ip:")).map((t) => (t.ip || "") + ":" + validPort(t.port)));
+        const targets = rawTargets.filter((t) => {
+          if (t.id && String(t.id).startsWith("ip:") && realAddrs.has((t.ip || "") + ":" + validPort(t.port))) return false;
           const key = t && t.id ? "id:" + t.id : "addr:" + (t?.ip || "") + ":" + validPort(t?.port);
           if (seenTargets.has(key)) return false;
           seenTargets.add(key);
@@ -1900,10 +2057,12 @@ export function startServer({
         let started = 0;
         for (const t of targets) {
           const target = linked.get(t.id) || nearby.get(t.id) || t;
-          for (const it of items) {
-            sendFileToPc({ id: target.id, name: target.name || "PC", ip: target.ip, port: validPort(target.port) }, String(it.path || ""), safeName(it.name), { id: batchId, total: targets.length }).catch(() => {});
+          items.forEach((it, idx) => {
+            // v67: unique file id per item occurrence, so two
+            // same-name files in one batch stay separate groups.
+            sendFileToPc({ id: target.id, name: target.name || "PC", ip: target.ip, port: validPort(target.port) }, String(it.path || ""), safeName(it.name), { id: batchId, total: targets.length, fileId: "f" + idx }).catch(() => {});
             started++;
-          }
+          });
         }
         return sendJson(res, { ok: true, started, rejected: jobs - started, batchId });
       }
@@ -1915,6 +2074,24 @@ export function startServer({
       if (p === "/api/deliveries" && req.method === "GET") {
         if (!isLocal) return sendJson(res, { error: "local only" }, 403);
         return sendJson(res, [...deliveries.values()].sort((a, b) => b.at - a.at).slice(0, 1000)); // v65: was 100, hid failures at 40 scale
+      }
+      // v67: cancel PC/classroom sends. One delivery, one group
+      // (key), or every sending delivery (all). Queued jobs never
+      // start; a running chunk request is aborted at once.
+      if (p === "/api/delivery-cancel" && req.method === "POST") {
+        if (!isLocal) return sendJson(res, { error: "local only" }, 403);
+        const j = JSON.parse((await readBody(req)).toString() || "{}");
+        let cancelled = 0;
+        for (const d of deliveries.values()) {
+          if (d.status !== "sending") continue;
+          const hit = j.all === true || (j.id && d.id === j.id) || (j.key && deliveryKey(d) === j.key);
+          if (!hit) continue;
+          d.cancelled = true;
+          if (!d.started) { d.status = "cancelled"; d.error = "Cancelled"; d.at = Date.now(); emit({ type: "delivery", delivery: { ...d } }); }
+          try { d._abort?.(); } catch {}
+          cancelled++;
+        }
+        return sendJson(res, { ok: true, cancelled });
       }
       if (p === "/api/rx-progress" && req.method === "POST") {
         // QA3: approved devices only; a "done" report only completes
@@ -1952,8 +2129,10 @@ export function startServer({
           }
           m.set(name, {
             name,
-            received: Math.min(Number(it.received) || 0, Number(it.total) || Number(it.received) || 0), // QA2-9 cap
-            total: Number(it.total) || 0,
+            // v67: DownloadManager reports -1 for unknown bytes;
+            // clamp so the card never shows "-1 B".
+            received: Math.max(0, Math.min(Math.max(0, Number(it.received) || 0), Math.max(0, Number(it.total) || 0) || Math.max(0, Number(it.received) || 0))),
+            total: Math.max(0, Number(it.total) || 0),
             status: ["downloading", "paused", "failed"].includes(status) ? status : "downloading",
             at: now,
           });
@@ -1969,22 +2148,28 @@ export function startServer({
         if (!isLocal) return sendJson(res, { error: "local only" }, 403);
         const j = JSON.parse((await readBody(req)).toString() || "{}");
         const name = safeName(j.name);
+        // v67: Cancel all on the Receive card.
+        const names = j.all === true
+          ? [...new Set([...rxByIp.values()].flatMap((rec) => [...rec.items.keys()]))]
+          : [name];
+        for (const cancelName of names) {
         for (const [rkey, rec] of rxByIp) {
           const m = rec.items;
-          if (m.has(name)) {
+          if (m.has(cancelName)) {
             let canc = rxCancels.get(rkey);
             if (!canc) {
               canc = new Set();
               rxCancels.set(rkey, canc);
             }
-            canc.add(name);
-            const e = m.get(name);
-            m.set(name, { ...e, status: "cancelled", at: Date.now() });
+            canc.add(cancelName);
+            const e = m.get(cancelName);
+            m.set(cancelName, { ...e, status: "cancelled", at: Date.now() });
             rxBroadcast(rkey);
           }
         }
-        if (outbox.delete(name)) emit({ type: "files-changed" });
-        return sendJson(res, { ok: true });
+        if (outbox.delete(cancelName)) emit({ type: "files-changed" });
+        }
+        return sendJson(res, { ok: true, cancelled: names.length });
       }
       if (p === "/api/peers") {
         // SEC info-leak: device list only for approved/local UI.
@@ -2087,6 +2272,11 @@ export function startServer({
             return sendJson(res, { error: "bad_targets", message: "Select a device first." }, 400);
           }
           targets = [...new Set(j.targets.map((t) => t.trim()))]; // QA3: whitespace target never matched any device
+          // v67: same device as real id + raw IP counts once.
+          targets = targets.filter((t) => {
+            if (!validIp(t)) return true;
+            return !targets.some((o) => o !== t && peersAtIp(t).some((peer) => peer.ids.has(o)));
+          });
         }
         if (!hasActiveReceiver()) {
           return sendJson(res, { error: "Connect your mobile device first." }, 409);
@@ -2162,6 +2352,7 @@ export function startServer({
         const name = safeName(u.searchParams.get("name"));
         ensureSharedDir();
         const dest = dedupe(getSharedDir(), name);
+        try { fs.closeSync(fs.openSync(dest, "wx")); } catch {}
         const out = fs.createWriteStream(dest);
         const legacyOrigin = reqId || null;
         const legacyId = "legacy-" + crypto.randomBytes(6).toString("hex");
@@ -2371,6 +2562,7 @@ export function startServer({
         if (received !== up.size) {
           return sendJson(res, { error: "incomplete", received, size: up.size }, 400);
         }
+        return withFinalizeLock(async () => {
         try {
           ensureSharedDir();
           // v49: a re-send of the SAME file (its earlier copy already
@@ -2408,6 +2600,7 @@ export function startServer({
         } catch (e) {
           return saveError(res, sendJson, e);
         }
+        });
       }
       if (p === "/api/upload" && req.method === "DELETE") {
         const up = uploads.get(u.searchParams.get("id"));
@@ -2423,6 +2616,20 @@ export function startServer({
         return sendJson(res, { ok: true });
       }
 
+      // v67: cancel every incoming upload session from the local
+      // Receive card (partials removed, batch card released).
+      if (p === "/api/upload-cancel-all" && req.method === "POST") {
+        if (!isLocal) return sendJson(res, { error: "local only" }, 403);
+        let cancelled = 0;
+        for (const [id, up] of [...uploads]) {
+          try { fs.unlinkSync(up.partPath); } catch {}
+          uploads.delete(id);
+          batchRemove(id);
+          cancelled++;
+        }
+        if (cancelled) saveSessions();
+        return sendJson(res, { ok: true, cancelled });
+      }
       if (p === "/api/delete" && req.method === "DELETE") {
         // QA3: remote deletes need pairing approval (and obey
         // classroom receive-only) — previously any LAN device
@@ -2494,7 +2701,7 @@ export function startServer({
           noteApprovalNeeded(ip);
           return sendJson(res, { error: "approval_required" }, 403);
         }
-        const name = safeName(p.slice("/api/download/".length));
+        const name = safeName(p.slice("/api/download/".length), { decode: true });
         let fp = path.join(getSharedDir(), name);
         const offer = outbox.get(name);
         if (offer && !fs.existsSync(fp) && !offerVisibleTo(offer, requester)) {
@@ -2650,7 +2857,7 @@ export function startServer({
         attemptLink(rec, rec.code).then((r) => { // QA2-2
           if (r.status === 200 && r.json?.ownId === rec.id) {
             pendingLinksOut.delete(rec.id);
-            linked.set(rec.id, { id: rec.id, name: r.json.ownName || rec.name, ip: rec.ip, port: rec.port, classroom: r.json.classroom === true, receiveOnly: r.json.receiveOnly === true, lastSeen: Date.now(), stale: false, misses: 0 });
+            linked.set(rec.id, { id: rec.id, name: r.json.ownName || rec.name, ip: rec.ip, port: rec.port, classroom: r.json.classroom === true, receiveOnly: r.json.receiveOnly === true, joinedAt: Date.now(), lastSeen: Date.now(), stale: false, misses: 0 });
             emit({ type: "linked", id: rec.id, name: rec.name, ip: rec.ip });
           } else if (r.json?.error === "wrong_code") {
             pendingLinksOut.delete(rec.id); // code rotated; user re-enters

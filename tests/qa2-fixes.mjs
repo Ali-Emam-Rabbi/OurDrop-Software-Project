@@ -1,7 +1,7 @@
 // QA-round-2 regression tests (v64 fixes QA2-1..QA2-11).
 import fs from "node:fs"; import path from "node:path"; import http from "node:http";
 import { startInstance, client, check, linkAttempt } from "./helpers.mjs";
-import { rankInterfaces, decodeDeviceName, pakeStart } from "../OurDrop-Software-Project-65/ourdrop-app/server/server.mjs";
+import { rankInterfaces, decodeDeviceName, pakeStart } from "../OurDrop-Software-Project-67/ourdrop-app/server/server.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const raw = (srcIp, port, p, { method = "GET", headers = {}, body = null } = {}) => new Promise((res, rej) => {
@@ -48,7 +48,7 @@ pc.events.length = 0;
 await local.post(pc.url, "/api/code-refresh", {});
 const codeEvt = pc.events.find((e) => e.type === "code-changed");
 check("QA2-1 code-changed event has no code field", !!codeEvt && !("code" in codeEvt), JSON.stringify(codeEvt));
-const appSrc = fs.readFileSync(new URL("../OurDrop-Software-Project-65/ourdrop-app/src/App.tsx", import.meta.url), "utf8");
+const appSrc = fs.readFileSync(new URL("../OurDrop-Software-Project-67/ourdrop-app/src/App.tsx", import.meta.url), "utf8");
 check("QA2-1 UI treats code-changed as refresh only",
   appSrc.includes('e.type === "code-changed") refresh()') && !appSrc.includes("e.code"));
 

@@ -1,5 +1,5 @@
 import fs from "node:fs"; import { check } from "./helpers.mjs";
-const css=fs.readFileSync("OurDrop-Software-Project-65/ourdrop-app/src/styles.css","utf8");
+const css=fs.readFileSync("OurDrop-Software-Project-67/ourdrop-app/src/styles.css","utf8");
 const pickerCss=css.slice(css.indexOf("/* v65 picker"), css.indexOf("/* v65 picker device icon"));
 check("S4 picker CSS uses theme vars only (no hard-coded colours)", !/#[0-9a-fA-F]{3,8}\b/.test(pickerCss) && !/rgba?\(/.test(pickerCss), pickerCss.match(/#[0-9a-f]+|rgba?\([^)]*\)/g)?.join(",")||"clean");
 check("S4 card solid bg + text var (readable dark and light)", pickerCss.includes("background: var(--card-solid); color: var(--text);"));

@@ -1,10 +1,10 @@
 #!/bin/bash
 set -euo pipefail
-ROOT=$HOME/workspace/projects/ourdrop-v64
-SRC=$ROOT/OurDrop-Software-Project-64
+ROOT=$HOME/workspace/projects/ourdrop-v67
+SRC=$ROOT/OurDrop-Software-Project-67
 REL=$ROOT/release
-PAYLOAD=$REL/OurDrop-PC-v64
-OUT=$HOME/workspace/your_files/ourdrop-v64
+PAYLOAD=$REL/OurDrop-PC-v67
+OUT=$HOME/workspace/your_files/ourdrop-v67
 mkdir -p "$REL" "$OUT"
 # QA round: rebuild web dist + APK first so every payload matches source
 (cd "$SRC/ourdrop-app" && npm run build)
@@ -25,32 +25,32 @@ cp -r "$SRC/ourdrop-app/electron" "$APP/electron"
 cp -r "$SRC/ourdrop-app/build" "$APP/build"
 cp -r "$SRC/ourdrop-app/public" "$APP/public"
 cp "$SRC/ourdrop-app/package.json" "$APP/package.json"
-# v64 discovery deps (original payload had no node_modules; mDNS silently failed)
+# v67 discovery deps (original payload had no node_modules; mDNS silently failed)
 mkdir -p "$APP/node_modules/@leichtgewicht"
 for m in bonjour-service multicast-dns dns-packet fast-deep-equal thunky; do
   cp -r "$SRC/ourdrop-app/node_modules/$m" "$APP/node_modules/$m"
 done
 cp -r "$SRC/ourdrop-app/node_modules/@leichtgewicht/ip-codec" "$APP/node_modules/@leichtgewicht/ip-codec"
-# version-stamp OurDrop.exe to 64 (icon + identity, same tool as before)
+# version-stamp OurDrop.exe to 66 (icon + identity, same tool as before)
 if [ -d "$SRC/tools/exe-edit/node_modules/resedit" ] || [ -d "$SRC/ourdrop-app/node_modules/resedit" ]; then
-  (cd "$SRC/tools/exe-edit" && NODE_PATH="$SRC/ourdrop-app/node_modules" node make-ourdrop-exe.mjs "$PAYLOAD/OurDrop.exe" "$SRC/ourdrop-app/build/icon.ico" "$PAYLOAD/OurDrop64.exe" && mv "$PAYLOAD/OurDrop64.exe" "$PAYLOAD/OurDrop.exe") || echo "WARN exe stamp failed, keeping original exe"
+  (cd "$SRC/tools/exe-edit" && NODE_PATH="$SRC/ourdrop-app/node_modules" node make-ourdrop-exe.mjs "$PAYLOAD/OurDrop.exe" "$SRC/ourdrop-app/build/icon.ico" "$PAYLOAD/OurDrop67.exe" && mv "$PAYLOAD/OurDrop67.exe" "$PAYLOAD/OurDrop.exe") || echo "WARN exe stamp failed, keeping original exe"
 else
-  echo "WARN resedit not found, exe stamp stays 63"
+  echo "WARN resedit not found, exe stamp stays old"
 fi
 # PC zip
-rm -f "$OUT/OurDrop-PC-v64.zip"
-(cd "$REL" && zip -qr "$OUT/OurDrop-PC-v64.zip" OurDrop-PC-v64)
+rm -f "$OUT/OurDrop-PC-v67.zip"
+(cd "$REL" && zip -qr "$OUT/OurDrop-PC-v67.zip" OurDrop-PC-v67)
 # Setup via NSIS (temp nsi with linux icon path)
 sed -e "s|Icon .*|Icon \"$SRC/ourdrop-app/build/icon.ico\"|" -e "s|UninstallIcon .*|UninstallIcon \"$SRC/ourdrop-app/build/icon.ico\"|" \
   "$SRC/ourdrop-app/installer/OurDrop.nsi" > "$REL/OurDrop-build.nsi"
 grep -n "File /r\|PAYLOAD" "$REL/OurDrop-build.nsi" | head
-NSISDIR=$HOME/workspace/tools/nsis-deb/root/usr/share/nsis $HOME/workspace/tools/nsis-deb/root/usr/bin/makensis -DPAYLOAD="$PAYLOAD" -DOUT="$OUT/OurDrop-Setup-v64.exe" "$REL/OurDrop-build.nsi" | tail -5
-cp "$SRC/ourdrop/android/OurDrop.apk" "$OUT/OurDrop-v64.apk"
-cp "$SRC/V64-NOTES.md" "$OUT/V64-NOTES.md"
+NSISDIR=$HOME/workspace/tools/nsis-deb/root/usr/share/nsis $HOME/workspace/tools/nsis-deb/root/usr/bin/makensis -DPAYLOAD="$PAYLOAD" -DOUT="$OUT/OurDrop-Setup-v67.exe" "$REL/OurDrop-build.nsi" | tail -5
+cp "$SRC/ourdrop/android/OurDrop.apk" "$OUT/OurDrop-v67.apk"
+cp "$SRC/V67-NOTES.md" "$OUT/V67-NOTES.md"
 # Source zip: no node_modules/dist/binaries/keystore/tsbuildinfo
-rm -f "$OUT/OurDrop-Software-Project-64-source.zip" "$SRC/ourdrop-app/tsconfig.tsbuildinfo"
-(cd "$ROOT" && zip -qr "$OUT/OurDrop-Software-Project-64-source.zip" OurDrop-Software-Project-64 \
+rm -f "$OUT/OurDrop-Software-Project-67-source.zip" "$SRC/ourdrop-app/tsconfig.tsbuildinfo"
+(cd "$ROOT" && zip -qr "$OUT/OurDrop-Software-Project-67-source.zip" OurDrop-Software-Project-67 \
   -x "*/node_modules/*" "*/dist/*" "*/build-manual/*" "*/assets/web/*" \
-     "*.apk" "*.idsig" "*.exe" "*.jks" "*keystore*" "*/tsconfig.tsbuildinfo")
+     "*.apk" "*.idsig" "*.exe" "*.jks" "*keystore*" "*/tsconfig.tsbuildinfo" "*NOTES.md" "*/.git/*")
 ls -la "$OUT"
 sha256sum "$OUT"/*

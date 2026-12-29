@@ -1424,7 +1424,7 @@ public class WebViewActivity extends Activity {
             // a v63 cached copy.
             // v65: bumped — picker/history/About UI must not be
             // masked by a v64 cached copy.
-            final int UI_GEN = 39;
+            final int UI_GEN = 40;
             if (prefs.getInt("ui_gen", 0) < UI_GEN) {
                 webView.clearCache(true);
                 prefs.edit().putInt("ui_gen", UI_GEN).apply();

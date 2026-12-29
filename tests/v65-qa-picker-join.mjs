@@ -1,5 +1,5 @@
 import fs from "node:fs"; import { check } from "./helpers.mjs";
-const app = fs.readFileSync("OurDrop-Software-Project-65/ourdrop-app/src/App.tsx", "utf8");
+const app = fs.readFileSync("OurDrop-Software-Project-67/ourdrop-app/src/App.tsx", "utf8");
 check("QA-P picker tracks known + manually deselected",
   app.includes("known: Set<string>; deselected: Set<string>"));
 check("QA-P join-while-open effect adds fresh ids to selected",
@@ -7,7 +7,7 @@ check("QA-P join-while-open effect adds fresh ids to selected",
 check("QA-P manual deselect recorded, re-select clears it",
   app.includes("deselected.add(t.id)") && app.includes("deselected.delete(t.id)"));
 check("QA-P Select all clears deselected and marks known",
-  app.includes("deselected: new Set() })}>Select all</button>"));
+  app.includes("known: new Set(sendTargets.map((t) => t.id))") && app.includes("deselected: new Set(sendTargets.slice(50)"));
 // Simulate the exact state transitions the effect performs.
 function join(state, ids) {
   const fresh = ids.filter(id => !state.known.has(id));

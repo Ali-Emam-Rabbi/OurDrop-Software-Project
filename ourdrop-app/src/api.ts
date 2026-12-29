@@ -42,8 +42,8 @@ export interface Peer {
   receiveOnly?: boolean;
 }
 export interface NearbyPc { id: string; name: string; ip: string; port: number; lastSeen?: number; classroom?: boolean; receiveOnly?: boolean; stale?: boolean; direction?: string }
-export interface Delivery { id?: string; batchId?: string | null; batchTotal?: number; targetId: string; targetName: string; name: string; path?: string; size: number; sent: number; status: string; at: number; error?: string }
-export interface DeliveryGroup { key: string; batchId?: string | null; name: string; path?: string; size: number; total: number; delivered: number; failed: number; sending: number; at: number; archived?: number; sentBytes?: number; totalBytes?: number }
+export interface Delivery { id?: string; batchId?: string | null; fileId?: string | null; batchTotal?: number; targetId: string; targetName: string; name: string; path?: string; size: number; sent: number; status: string; started?: boolean; at: number; error?: string }
+export interface DeliveryGroup { key: string; batchId?: string | null; fileId?: string | null; name: string; path?: string; size: number; total: number; delivered: number; failed: number; cancelled?: number; sending: number; at: number; archived?: number; sentBytes?: number; totalBytes?: number }
 export interface NearbyInfo {
   ownId: string; ownName: string; code: string;
   classroom: boolean; receiveOnly: boolean; clipboardAll: boolean;
@@ -61,10 +61,12 @@ export interface HistItem {
   groupKey?: string;
   delivered?: number;
   failed?: number;
+  cancelled?: number;
   total?: number;
 }
 
 export const fmtSize = (b: number) => {
+  b = Math.max(0, Number(b) || 0); // v67: never "-1 B"
   if (b >= 1073741824) return (b / 1073741824).toFixed(2) + " GB";
   if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB";
   if (b >= 1024) return (b / 1024).toFixed(0) + " KB";
@@ -218,14 +220,22 @@ export async function clearClipboard(): Promise<boolean> {
 }
 /** Flip the shared clipboard-sync switch; resolves with the
  *  server's verdict (anything but an explicit false reads as on). */
-export async function setClipboardSync(enabled: boolean): Promise<boolean> {
-  const r = await fetch("/api/clipboard-sync", {
-    method: "POST",
-    headers: { ...H(), "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled }),
-  });
-  const j = await r.json().catch(() => ({}));
-  return j.enabled !== false;
+export async function setClipboardSync(enabled: boolean): Promise<{ ok: boolean; enabled: boolean; error?: string }> {
+  // v67: a 403 (approval / classroom) is a refusal, not a success.
+  // The old "anything but false is on" read a refusal as ON and
+  // the toast lied.
+  try {
+    const r = await fetch("/api/clipboard-sync", {
+      method: "POST",
+      headers: { ...H(), "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok !== true) return { ok: false, enabled: !enabled, error: j.error || "failed" };
+    return { ok: true, enabled: j.enabled !== false };
+  } catch {
+    return { ok: false, enabled: !enabled, error: "network" };
+  }
 }
 export async function fetchFiles(): Promise<FileItem[]> {
   const r = await fetch("/api/files", { headers: H() });
@@ -358,6 +368,7 @@ export class ChunkedUpload {
   lastActivity = 0;
 
   constructor(public file: File) {}
+  private isCancelled() { return (this.state as string) === "cancelled"; }
 
   private timedCtl(ms: number) {
     const c = new AbortController();
@@ -403,9 +414,12 @@ export class ChunkedUpload {
   /** Attach to the server's session for this file: by id when we
    *  still have one, else by identity, else a fresh session. */
   private async attach() {
+    if (this.isCancelled()) throw new Error("cancelled");
     if (this.id && (await this.syncStatus())) return;
+    if (this.isCancelled()) throw new Error("cancelled");
     this.id = null;
     if (await this.tryResume()) return;
+    if (this.isCancelled()) throw new Error("cancelled");
     const r = await fetch("/api/upload/init", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...H() },
@@ -415,6 +429,12 @@ export class ChunkedUpload {
     if (!r.ok) throw new Error(j.error || "init failed");
     this.id = j.id;
     this.sent = j.received || 0;
+    if (this.isCancelled()) {
+      // Cancel landed while init was in flight: remove the fresh
+      // session instead of uploading into it.
+      try { await fetch("/api/upload?id=" + this.id, { method: "DELETE", headers: H() }); } catch {}
+      throw new Error("cancelled");
+    }
   }
 
   private async sendRemaining(onProgress: (sent: number) => void) {
@@ -471,8 +491,9 @@ export class ChunkedUpload {
   async start(onProgress: (sent: number) => void): Promise<{ name: string; sha256: string | null; verified: boolean }> {
     let rounds = 0;
     for (;;) {
-      if (this.state === "cancelled") throw new Error("cancelled");
+      if (this.isCancelled()) throw new Error("cancelled");
       await this.attach();
+      if (this.isCancelled()) throw new Error("cancelled"); // v67 race
       this.state = "uploading";
       this.lastActivity = Date.now();
       try {
@@ -484,13 +505,16 @@ export class ChunkedUpload {
         }
         throw e;
       }
+      if (this.isCancelled()) throw new Error("cancelled");
       if (!this.hash) this.hash = await sha256OfBlob(this.file);
+      if (this.isCancelled()) throw new Error("cancelled");
       const fr = await fetch("/api/upload/finalize", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...H() },
         body: JSON.stringify({ id: this.id }),
       });
       const fj = await fr.json().catch(() => ({}));
+      if (this.isCancelled()) throw new Error("cancelled");
       if (fr.ok) {
         this.state = "done";
         return { name: fj.name, sha256: fj.sha256, verified: !!fj.sha256 && fj.sha256 === this.hash };
@@ -554,14 +578,20 @@ export class OutboxUpload {
     if (!r.ok) throw new Error(j.error || "Could not offer the file");
     const res = Array.isArray(j.results) ? j.results[0] : null;
     if (!res || !res.ok) throw new Error((res && res.error) || "Could not offer the file");
+    if (this.state === "cancelled" || this.state === "paused") {
+      // v67: Cancel/Pause landed while the offer was registering;
+      // withdraw it instead of leaving it live.
+      try { await fetch("/api/outbox?name=" + encodeURIComponent(this.name), { method: "DELETE", headers: H() }); } catch {}
+      throw new Error(this.state === "paused" ? "paused" : "cancelled");
+    }
     this.offered = true;
     this.state = "done";
     return { name: res.name || this.name, sha256: null, verified: false };
   }
 
   pause() {
+    this.state = "paused";
     if (this.offered) {
-      this.state = "paused";
       this.offered = false;
       fetch("/api/outbox?name=" + encodeURIComponent(this.name), { method: "DELETE", headers: H() }).catch(() => {});
     }
@@ -616,6 +646,16 @@ export const approveAll = () => postLocal("/api/approve-all", {});
 export const setServerDeviceName = (name: string) => postLocal("/api/device-name", { name });
 export const sendToPc = (targets: NearbyPc[], items: { name: string; path: string }[]) =>
   postLocal("/api/send-to-pc", { targets, items });
+/** v67: cancel PC/classroom sends (one delivery, one group, or all). */
+export const cancelDelivery = (sel: { id?: string; key?: string; all?: boolean }) =>
+  postLocal("/api/delivery-cancel", sel);
+/** v67: Receive Cancel all (phone downloads + incoming uploads). */
+export async function cancelAllReceive() {
+  await Promise.allSettled([
+    fetch("/api/rx-cancel", { method: "POST", headers: { "Content-Type": "application/json", ...H() }, body: JSON.stringify({ all: true }) }),
+    fetch("/api/upload-cancel-all", { method: "POST", headers: { "Content-Type": "application/json", ...H() }, body: JSON.stringify({}) }),
+  ]);
+}
 
 // ---- WebSocket live events ----
 export type WsEvent = { type: string; [k: string]: any };

@@ -1,4 +1,4 @@
-import { rankInterfaces } from "../OurDrop-Software-Project-65/ourdrop-app/server/server.mjs";
+import { rankInterfaces } from "../OurDrop-Software-Project-67/ourdrop-app/server/server.mjs";
 import { check } from "./helpers.mjs";
 const nets={
  "Wi-Fi":[{family:"IPv4",internal:false,address:"192.168.0.50"}],

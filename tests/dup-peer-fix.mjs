@@ -55,13 +55,13 @@ check("DUP6 two id phones same IP stay two entries", at.length === 2 && at.some(
 // 5. Settings defaults (v65, Ali 2026-12-27): no Start with Windows
 //    option; always auto-start in tray/background like v63 (disable
 //    via Task Manager Startup apps). Supersedes rebuilt-v64 default OFF.
-const main = fs.readFileSync(new URL("../OurDrop-Software-Project-65/ourdrop-app/electron/main.mjs", import.meta.url), "utf8");
+const main = fs.readFileSync(new URL("../OurDrop-Software-Project-67/ourdrop-app/electron/main.mjs", import.meta.url), "utf8");
 check("DUP7 v65 autostart always ON, pref migrated", /start_with_windows !== true\) \{\s*s0\.start_with_windows = true;/.test(main) && main.includes("applyAutostart(true);"));
 check("DUP8 tray/background default stays ON", main.includes("s.minimize_to_tray !== false") && main.includes("minimizeToTray: s.minimize_to_tray !== false"));
 
 // 6. Settings name fields (Ali 2026-12-27): Device Name read-only,
 //    only Your Display Name editable.
-const app = fs.readFileSync(new URL("../OurDrop-Software-Project-65/ourdrop-app/src/App.tsx", import.meta.url), "utf8");
+const app = fs.readFileSync(new URL("../OurDrop-Software-Project-67/ourdrop-app/src/App.tsx", import.meta.url), "utf8");
 const deviceCard = app.slice(app.indexOf("<h3>Device Name</h3>"), app.indexOf("<h3>Appearance</h3>"));
 check("DUP9 Device Name read-only, no save", deviceCard.includes("readOnly") && !deviceCard.includes("NameField") && !deviceCard.includes("onSave"));
 check("DUP10 Your Display Name still editable", app.includes("<h3>Your Display Name</h3>") && app.includes("<NameField current={displayName}"));

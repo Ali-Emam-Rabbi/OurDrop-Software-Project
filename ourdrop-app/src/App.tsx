@@ -9,7 +9,7 @@ import {
   OutboxUpload, connectWs, fetchApprovals, postSharedName,
   approveIp, setRequireApproval, cancelRxDownload,
   NearbyInfo, Delivery, fetchNearby, connectByCode, discoverPcs, refreshCode,
-  setClassroom, setClipboardAll, approveAll, sendToPc, fetchDeliveryItems,
+  setClassroom, setClipboardAll, approveAll, sendToPc, fetchDeliveryItems, cancelDelivery, cancelAllReceive,
   deviceName, setDeviceName,
 } from "./api";
 
@@ -279,7 +279,9 @@ export default function App() {
       if (other.id === other.ip && t.id !== t.ip) return true;
       return i < dup;
     });
-  const sendTargets = [...peerTargets, ...linkedTargets];
+  // v67: the same PC as a real id and as an ip: id is one device.
+  const sendTargets = [...peerTargets, ...linkedTargets].filter((t, _i, all) =>
+    !(String(t.id).startsWith("ip:") && all.some((o) => o !== t && o.ip === t.ip && o.kind === t.kind && !String(o.id).startsWith("ip:"))));
   const hasReceiver = peerTargets.length > 0 || linkedTargets.length > 0;
   const hasReceiverRef = useRef(false);
   useEffect(() => {
@@ -328,9 +330,15 @@ export default function App() {
     toastT.current = window.setTimeout(() => setToast(""), 2800);
   }, []);
 
+  const refreshSeq = useRef(0);
   const refresh = useCallback(async () => {
+    // v67: overlapping refreshes must not land out of order; only
+    // the newest call may write state.
+    const seq = ++refreshSeq.current;
+    const fresh = () => seq === refreshSeq.current;
     try {
       const [i, f, p] = await Promise.all([fetchInfo(), fetchFiles(), fetchPeers()]);
+      if (!fresh()) return;
       setInfo(i);
       // QA30: desktop renderer adopts the server's ownName so its
       // clipboard origin matches the PC's real device name.
@@ -338,6 +346,7 @@ export default function App() {
       setFiles(f);
       setPeers(p);
       const clip = await fetchClipboard();
+      if (!fresh()) return;
       if (clip) {
         setClipItems(clip.items);
         setClipEnabled(clip.enabled);
@@ -345,7 +354,23 @@ export default function App() {
       }
       if (isDesktopApp()) {
         const nb = await fetchNearby();
-        if (nb) setNearby((prev) => mergeNearbyMonotonic(prev, nb));
+        if (!fresh()) return;
+        if (nb) {
+          setNearby((prev) => mergeNearbyMonotonic(prev, nb));
+          // v67: history counts reload from the server groups, so
+          // a reopened app shows true delivered/failed/cancelled
+          // instead of whatever the local counter last stored.
+          const knownGroups = new Set(loadHistory().map((h) => h.groupKey));
+          for (const g of nb.deliveryGroups || []) {
+            if ((g.total || 0) > 1 && knownGroups.has(g.key)) {
+              upsertHistory({
+                name: g.name, size: g.size, dir: "sent", time: g.at || Date.now(),
+                verified: g.delivered > 0, groupKey: g.key,
+                delivered: g.delivered, failed: g.failed, cancelled: g.cancelled || 0, total: g.total,
+              });
+            }
+          }
+        }
       }
       // Adopt the shared name the server holds (it is the authority);
       // if it holds none yet, seed it once from this device's
@@ -359,11 +384,11 @@ export default function App() {
       }
       lastOk.current = Date.now();
       setConnUp(true);
-      if (isDesktopApp()) setApprovals(await fetchApprovals());
+      if (isDesktopApp()) { const ap = await fetchApprovals(); if (fresh()) setApprovals(ap); }
     } catch {
-      if (Date.now() - lastOk.current > 5000) setConnUp(false);
+      if (fresh() && Date.now() - lastOk.current > 5000) setConnUp(false);
     }
-    setBootTried(true);
+    if (fresh()) setBootTried(true);
   }, [applySharedName, changeDisplayName]);
 
   // ---- Clipboard sync actions (v62; delete/clear v63) ----
@@ -440,13 +465,16 @@ export default function App() {
   const toggleClipSync = useCallback(
     async (on: boolean) => {
       setClipEnabled(on); // instant; the server verdict follows
-      try {
-        const enabled = await setClipboardSync(on);
-        setClipEnabled(enabled);
-        showToast(enabled ? "Clipboard sync on" : "Clipboard sync off");
-      } catch {
-        showToast("Could not change clipboard sync · check the connection");
-      }
+      const r = await setClipboardSync(on);
+      setClipEnabled(r.enabled);
+      // v67: a 403 refusal says so, never a false "on".
+      showToast(r.ok
+        ? (r.enabled ? "Clipboard sync on" : "Clipboard sync off")
+        : r.error === "classroom_clipboard_off"
+          ? "Clipboard is off in classroom mode"
+          : r.error === "approval_required"
+            ? "Waiting for approval on the PC"
+            : "Could not change clipboard sync · check the connection");
       refresh();
     },
     [refresh, showToast],
@@ -579,25 +607,29 @@ export default function App() {
         if (e.type === "delivery" && e.delivery) {
           setNearby((prev) => prev ? { ...prev, deliveries: [e.delivery as Delivery, ...prev.deliveries.filter((d) => e.delivery.id ? d.id !== e.delivery.id : !(d.targetId === e.delivery.targetId && d.name === e.delivery.name))] } : prev);
           const d = e.delivery as Delivery;
-          if ((d.status === "delivered" || d.status === "failed") && d.id && !deliverySeenRef.current.has(d.id)) {
+          if ((d.status === "delivered" || d.status === "failed" || d.status === "cancelled") && d.id && !deliverySeenRef.current.has(d.id)) {
             deliverySeenRef.current.add(d.id);
             const total = d.batchTotal || 1;
-            const groupKey = d.batchId ? d.batchId + "|" + d.name : d.id;
-            const counts = deliveryCountRef.current.get(groupKey) || { delivered: 0, failed: 0 };
-            if (d.status === "delivered") counts.delivered++; else counts.failed++;
+            const groupKey = d.batchId ? d.batchId + "|" + (d.fileId || d.name) : d.id;
+            const counts = deliveryCountRef.current.get(groupKey) || { delivered: 0, failed: 0, cancelled: 0 } as any;
+            if (d.status === "delivered") counts.delivered++;
+            else if (d.status === "cancelled") counts.cancelled = (counts.cancelled || 0) + 1;
+            else counts.failed++;
             deliveryCountRef.current.set(groupKey, counts);
             upsertHistory({
               name: d.name, size: d.size, dir: "sent", time: Date.now(),
               verified: counts.delivered > 0, groupKey,
-              delivered: counts.delivered, failed: counts.failed, total,
+              delivered: counts.delivered, failed: counts.failed, cancelled: counts.cancelled || 0, total,
             });
             if (total <= 1) {
               if (d.status === "delivered") showToast(`Delivered to ${d.targetName}`);
               else showToast(`Could not send to ${d.targetName}: ${d.error || "failed"}`);
-            } else if (counts.delivered + counts.failed >= total) {
+            } else if (counts.delivered + counts.failed + (counts.cancelled || 0) >= total) {
               showToast(counts.failed
                 ? `${d.name}: ${counts.delivered}/${total} delivered, ${counts.failed} failed`
-                : `${d.name}: ${counts.delivered}/${total} delivered`);
+                : counts.cancelled
+                  ? `${d.name}: ${counts.delivered}/${total} delivered, ${counts.cancelled} cancelled`
+                  : `${d.name}: ${counts.delivered}/${total} delivered`);
             }
           }
         }
@@ -711,9 +743,14 @@ export default function App() {
     }
     const arr = Array.from(list);
     if (!arr.length) return;
-    setStaged((prev) => [
+    // v67: staging cap matches the server cap (200 files), said
+    // out loud instead of a silent server rejection at Send.
+    setStaged((prev) => {
+      const room = Math.max(0, 200 - prev.length);
+      if (arr.length > room) showToast(`Only ${room} more file(s) fit. One send holds 200 files.`);
+      return [
       ...prev,
-      ...arr.map((f) => ({
+      ...arr.slice(0, room).map((f) => ({
         key: ++stageKey,
         name: f.name,
         size: f.size,
@@ -724,18 +761,20 @@ export default function App() {
         path: isDesktopApp() ? window.odDesktop!.getPathForFile(f) || undefined : undefined,
         thumb: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined,
       })),
-    ]);
-  }, []);
+      ].slice(0, 200);
+    });
+  }, [showToast]);
   const stagePaths = useCallback((items: { path: string; name: string; size: number }[]) => {
     if (!hasReceiverRef.current) {
       showToast(NO_RECEIVER_MSG);
       return;
     }
-    setStaged((prev) => [
-      ...prev,
-      ...items.map((i) => ({ key: ++stageKey, name: i.name, size: i.size, path: i.path })),
-    ]);
-  }, []);
+    setStaged((prev) => {
+      const room = Math.max(0, 200 - prev.length);
+      if (items.length > room) showToast(`Only ${room} more file(s) fit. One send holds 200 files.`);
+      return [...prev, ...items.slice(0, room).map((i) => ({ key: ++stageKey, name: i.name, size: i.size, path: i.path }))];
+    });
+  }, [showToast]);
   const unstage = (key: number) =>
     setStaged((prev) => {
       const it = prev.find((s) => s.key === key);
@@ -805,6 +844,10 @@ export default function App() {
   }, [refresh, showToast]);
 
   const doSend = useCallback((items: StageItem[], selected: typeof sendTargets) => {
+    // v67: caps checked here too; a rejected send puts the files
+    // back in Ready instead of clearing them into nothing.
+    if (items.length > 200) { showToast("Too many files selected (max 200)."); setStaged(items); return; }
+    if (selected.length > 50) { showToast("Too many devices selected (max 50)."); setStaged(items); return; }
     const desktop = isDesktopApp();
     // QA21: never send with an empty (stale) selection on desktop ·
     // that used to fall through to a legacy broadcast to everyone.
@@ -820,8 +863,14 @@ export default function App() {
     const pathless = withPath.filter((x) => !x.path);
     if (pcTargets.length && pathItems.length) {
       sendToPc(pcTargets as any, pathItems.map((x) => ({ name: x.s.name, path: x.path })))
-        .then((r) => { if (!r.ok || r.rejected) showToast(r.message || `Started ${r.started || 0}, could not start ${r.rejected || 0}`); refresh(); })
-        .catch(() => showToast("Could not start PC send"));
+        .then((r) => {
+          if (!r.ok || r.rejected) {
+            showToast(r.message || `Started ${r.started || 0}, could not start ${r.rejected || 0}`);
+            if (!r.ok && !phoneTargets.length) setStaged(items); // v67: not cleared on reject
+          }
+          refresh();
+        })
+        .catch(() => { showToast("Could not start PC send"); if (!phoneTargets.length) setStaged(items); });
       showToast(`Sending to ${pcTargets.map((t) => t.name).join(", ")}…`);
     }
     // QA24: a pathless file cannot go PC->PC (no path to upload
@@ -906,9 +955,16 @@ export default function App() {
       if (!entry || !entry.token || sharedSeen.current.has(entry.token)) continue;
       sharedSeen.current.add(entry.token);
       try {
-        const r = await fetch("/__odshare/" + encodeURIComponent(entry.token));
-        if (!r.ok) throw new Error("share fetch failed");
-        const blob = await r.blob();
+        // v67: a stuck share fetch times out and retries on the
+        // next drain instead of blocking every shared file.
+        const ctl = new AbortController();
+        const timer = window.setTimeout(() => ctl.abort(), 60000);
+        let blob: Blob;
+        try {
+          const r = await fetch("/__odshare/" + encodeURIComponent(entry.token), { signal: ctl.signal });
+          if (!r.ok) throw new Error("share fetch failed");
+          blob = await r.blob();
+        } finally { window.clearTimeout(timer); }
         if ((entry.size || 0) > 0 && blob.size !== entry.size) throw new Error("share size mismatch");
         const file = new File([blob], entry.name || "shared-file", { type: blob.type || "" });
         const ready = hasReceiverRef.current;
@@ -966,6 +1022,14 @@ export default function App() {
   }, [stagePaths]);
 
   const pauseItem = (item: QItem) => item.up.pause();
+  const cancelItem = async (item: QItem) => {
+    await item.up.cancel();
+    if (item.shareToken) { try { bridge()?.ackSharedFile?.(item.shareToken); } catch {} }
+    const q = qRef.current;
+    q.items = q.items.filter((i) => i !== item);
+    force();
+    processNext();
+  };
   const resumeItem = (item: QItem) => {
     item.state = "wait";
     force();
@@ -974,7 +1038,7 @@ export default function App() {
   const cancelAll = async () => {
     const q = qRef.current;
     for (const i of q.items) {
-      if (i.state === "active" || i.state === "paused" || i.state === "wait") await i.up.cancel();
+      if (i.state === "active" || i.state === "paused" || i.state === "wait" || i.state === "waiting") await i.up.cancel();
       // An offered file is still "being sent" until the phone takes
       // it · Cancel all withdraws those offers too.
       else if (i.state === "done" && i.offered && !i.delivered) await i.up.cancel();
@@ -1160,6 +1224,7 @@ export default function App() {
                     items={qRef.current.items}
                     onPause={pauseItem}
                     onResume={resumeItem}
+                    onCancel={cancelItem}
                     onCancelAll={cancelAll}
                     stalledNames={new Set(rxItems.filter((x) => x.status === "failed" || x.status === "interrupted").map((x) => x.name))}
                   />
@@ -1178,6 +1243,8 @@ export default function App() {
                 offline={phoneOffline}
                 onConnect={openConnectFlow}
                 nearby={nearby}
+                onRefresh={refresh}
+                showToast={showToast}
               />
             )}
             {view === "files" && (
@@ -1222,12 +1289,12 @@ export default function App() {
             {view === "receive" && (
               <ReceiveView info={info} files={sharedOnly} onChanged={refresh} showToast={showToast} rxItems={rxItems} localRx={localRx} incoming={incoming} />
             )}
-            {view === "history" && <HistoryView history={history} info={info} showToast={showToast} nearby={nearby} refresh={refresh} />}
+            {view === "history" && <HistoryView history={history} info={info} showToast={showToast} nearby={nearby} refresh={refresh} targets={sendTargets} />}
             {view === "clipboard" && (
               <ClipboardView items={clipItems} enabled={clipEnabled} onCopy={copyClipText} onSend={sendClipText} onDelete={deleteClipItem} onClearAll={clearClipHistory} />
             )}
             {view === "devices" && (
-              <DevicesView info={info} peers={peers} files={files} qr={qr} approvals={approvals} refresh={refresh} showToast={showToast} nearby={nearby} />
+              <DevicesView info={info} peers={peers} files={files} qr={qr} approvals={approvals} refresh={refresh} showToast={showToast} nearby={nearby} targets={sendTargets} />
             )}
             {view === "settings" && (
               <SettingsView theme={themePref} setTheme={setThemePref} info={info} refresh={refresh} showToast={showToast} displayName={displayName} onNameSave={changeDisplayName} updCheck={updCheck} onCheckUpdates={startCheckUpdates} clipEnabled={clipEnabled} onClipToggle={toggleClipSync} clipAll={clipAll} onClipAllToggle={async (on: boolean) => { const prev = clipAll; setClipAll(on); try { const r = await setClipboardAll(on); if (!r.ok) throw new Error(r.error || "failed"); showToast(on ? "Phone copy now goes to all phones" : "Phone copy stays with the paired PC only"); } catch { setClipAll(prev); showToast("Could not change that setting · check the connection"); } refresh(); }} />
@@ -1349,6 +1416,7 @@ export default function App() {
           const on = picker.selected.has(t.id);
           return (
             <div key={t.id} className="rowcard pickerRow" style={{ cursor: "pointer" }} onClick={() => {
+              if (!on && picker.selected.size >= 50) { showToast("One send reaches 50 devices at most"); return; }
               const next = new Set(picker.selected);
               const deselected = new Set(picker.deselected);
               if (on) { next.delete(t.id); deselected.add(t.id); }
@@ -1400,7 +1468,7 @@ export default function App() {
               </button>
             )}
             <div className="modalBtns pickerBtns">
-              <button className="btn ghost sm" onClick={() => setPicker({ ...picker, selected: new Set(sendTargets.map((t) => t.id)), known: new Set(sendTargets.map((t) => t.id)), deselected: new Set() })}>Select all</button>
+              <button className="btn ghost sm" onClick={() => { if (sendTargets.length > 50) showToast("Selected the first 50 devices. One send reaches 50 at most."); setPicker({ ...picker, selected: new Set(sendTargets.slice(0, 50).map((t) => t.id)), known: new Set(sendTargets.map((t) => t.id)), deselected: new Set(sendTargets.slice(50).map((t) => t.id)) }); }}>Select all</button>
               <button className="btn ghost sm" onClick={() => setPicker(null)}>Cancel</button>
               <button className="btn send sm" disabled={!sendTargets.some((t) => picker.selected.has(t.id))} onClick={() => {
                 // QA21: intersect with devices still present.
@@ -1649,10 +1717,11 @@ function StagePanel({
 }) {
   const total = staged.reduce((a, s) => a + s.size, 0);
   return (
-    <div className="card stagePanel">
-      <div className="caps" style={{ marginBottom: 6 }}>
+    <div className="card stagePanel" style={{ display: "flex", flexDirection: "column" }}>
+      <div className="caps" style={{ marginBottom: 6, flexShrink: 0 }}>
         Ready to send · {staged.length} file(s) • {fmtSize(total)}
       </div>
+      <div style={{ overflowY: "auto", maxHeight: 320, minHeight: 0 }}>
       {staged.map((s) => (
         <div className="stageRow" key={s.key}>
           {s.thumb ? (
@@ -1671,7 +1740,8 @@ function StagePanel({
           </button>
         </div>
       ))}
-      <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
+      </div>
+      <div style={{ display: "flex", gap: 10, marginTop: 12, flexShrink: 0 }}>
         <button className="btn send sm" onClick={onSend} disabled={disabled}>
           <Icon name="send" size={16} fill /> Send {staged.length} file(s)
         </button>
@@ -1688,12 +1758,14 @@ function SendPanel({
   items,
   onPause,
   onResume,
+  onCancel,
   onCancelAll,
   stalledNames,
 }: {
   items: QItem[];
   onPause: (i: QItem) => void;
   onResume: (i: QItem) => void;
+  onCancel: (i: QItem) => void;
   onCancelAll: () => void;
   /** v48: offered files whose phone-side download failed or stalled ·
    *  their rows offer a genuine Re-send (a fresh offer). */
@@ -1702,7 +1774,7 @@ function SendPanel({
   const visible = items.filter((i) => i.state !== "done" || items.length <= 6).slice(-6);
   const total = items.reduce((a, i) => a + i.size, 0);
   const loaded = items.reduce((a, i) => a + (i.state === "done" ? i.size : i.sent), 0);
-  const pct = total ? Math.floor((loaded / total) * 100) : 0;
+  const pct = total ? Math.floor((loaded / total) * 100) : items.length && items.every((i) => i.state === "done") ? 100 : 0;
   const anyActive = items.some((i) => i.state === "active");
   // v48: while an upload is active, re-render once a second so a
   // stalled transfer can label itself "Reconnecting…" · during a
@@ -1747,7 +1819,7 @@ function SendPanel({
       <div className="sendMeta">
         {fmtSize(loaded)} of {fmtSize(total)}
       </div>
-      <div>
+      <div style={{ overflowY: "auto", maxHeight: 340, minHeight: 0 }}>
         {visible.map((i, k) => (
           <div className="frow" key={k}>
             <span className="fic">
@@ -1810,10 +1882,15 @@ function SendPanel({
                 <Icon name="play" size={13} /> {i.state === "paused" ? "Resume" : "Retry"}
               </button>
             )}
+            {(i.state === "active" || i.state === "wait" || i.state === "paused" || i.state === "waiting" || (i.state === "done" && i.offered && !i.delivered)) && (
+              <button className="pill" onClick={() => onCancel(i)}>
+                <Icon name="x" size={13} /> Cancel
+              </button>
+            )}
           </div>
         ))}
       </div>
-      <div className="sendBtns">
+      <div className="sendBtns" style={{ flexShrink: 0 }}>
         <button className="btn danger sm" onClick={onCancelAll}>
           <Icon name="x" size={16} /> Cancel all
         </button>
@@ -2182,6 +2259,8 @@ function HomeView(p: {
   onConnect: () => void;
   /** v66: live send percentage card on the main screen (PC only). */
   nearby: NearbyInfo | null;
+  onRefresh: () => void;
+  showToast: (m: string) => void;
 }) {
   // v54: the ONLY new visual element · a slim not-connected banner
   // on Home (phone, offline dashboard), styled with the existing
@@ -2291,7 +2370,7 @@ function HomeView(p: {
         {offlineBanner}
         {stage}
         {hero}
-        <SendProgressCards nearby={p.nearby} />
+        <SendProgressCards nearby={p.nearby} refresh={p.onRefresh} showToast={p.showToast} />
         <RxCards localRx={p.localRx} rxItems={p.rxItems} />
         {connected}
         {myDevice}
@@ -2323,7 +2402,7 @@ function HomeView(p: {
       <div className="homeGrid">
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {hero}
-          <SendProgressCards nearby={p.nearby} />
+          <SendProgressCards nearby={p.nearby} refresh={p.onRefresh} showToast={p.showToast} />
           <RxCards localRx={p.localRx} rxItems={p.rxItems} />
           {/* v55: hidden in the phone (bridge) UI only; desktop unchanged. */}
           {!bridge() && (
@@ -2484,6 +2563,13 @@ function RxCards(p: {
   const live = p.localRx.length ? p.localRx : p.rxItems;
   if (!live.length) return null;
   const onPhone = p.localRx.length > 0;
+  const cancelAllRx = async () => {
+    if (onPhone) {
+      for (const it of live) { try { bridge()?.cancelReceive?.(it.name); } catch {} }
+    } else {
+      await cancelAllReceive();
+    }
+  };
   const cancel = (name: string) => {
     if (onPhone) {
       try {
@@ -2512,16 +2598,26 @@ function RxCards(p: {
   });
   return (
     <div className="card" style={{ padding: "6px 8px", marginBottom: 14 }}>
-      <div className="caps" style={{ padding: "8px 10px 4px" }}>
-        {p.localRx.length ? "Receiving on this phone" : "Downloading on your phone"}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px 4px" }}>
+        <div className="caps" style={{ flex: 1 }}>
+          {p.localRx.length ? "Receiving on this phone" : "Downloading on your phone"}
+        </div>
+        <button className="pill" onClick={cancelAllRx}>
+          <Icon name="x" size={13} /> Cancel all
+        </button>
       </div>
+      <div style={{ overflowY: "auto", maxHeight: 340 }}>
       {withSpeed.map((it) => {
-        const pct = it.total > 0 ? Math.min(100, Math.round((it.received / it.total) * 100)) : 0;
+        const received = Math.max(0, it.received || 0);
+        const total = Math.max(0, it.total || 0);
+        const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
         const st = it.status || "downloading";
         const base =
-          it.total > 0
-            ? `${fmtSize(it.received)} of ${fmtSize(it.total)} • ${pct}%`
-            : `${fmtSize(it.received)} received`;
+          total > 0
+            ? `${fmtSize(received)} of ${fmtSize(total)} • ${pct}%`
+            : received > 0
+              ? `${fmtSize(received)} received`
+              : "Waiting";
         const line =
           st === "interrupted"
             ? `${base} • Interrupted · waiting for the phone`
@@ -2555,7 +2651,7 @@ function RxCards(p: {
                 <span style={{ width: pct + "%" }} />
               </div>
             </div>
-            <div className="rxPct">{pct}%</div>
+            <div className="rxPct">{total > 0 ? pct + "%" : "Waiting"}</div>
             {(st === "downloading" || st === "paused" || st === "interrupted" || st === "failed") && (
               <button className="pill" onClick={() => cancel(it.name)}>
                 <Icon name="x" size={13} /> Cancel
@@ -2564,6 +2660,7 @@ function RxCards(p: {
           </div>
         );
       })}
+      </div>
     </div>
   );
 }
@@ -2573,7 +2670,7 @@ function RxCards(p: {
    the whole batch (current file, overall bytes, remaining count)
    instead of any per-file popups. */
 function IncomingCard({ incoming }: { incoming: IncomingBatch }) {
-  const pct = incoming.bytesTotal > 0 ? Math.min(100, Math.round((incoming.bytesReceived / incoming.bytesTotal) * 100)) : 0;
+  const pct = incoming.bytesTotal > 0 ? Math.min(100, Math.round((incoming.bytesReceived / incoming.bytesTotal) * 100)) : incoming.completed >= incoming.total && incoming.total > 0 ? 100 : 0;
   const ordinal = Math.min(incoming.total, incoming.completed + (incoming.active > 0 ? 1 : 0));
   const remaining = Math.max(0, incoming.total - incoming.completed);
   return (
@@ -2595,7 +2692,7 @@ function IncomingCard({ incoming }: { incoming: IncomingBatch }) {
         <span style={{ width: pct + "%" }} />
       </div>
       <div className="fm" style={{ marginTop: 6 }}>
-        {fmtSize(incoming.bytesReceived)} of {fmtSize(incoming.bytesTotal)} • {pct}% • {remaining} remaining
+        {incoming.bytesTotal > 0 ? `${fmtSize(incoming.bytesReceived)} of ${fmtSize(incoming.bytesTotal)} • ${pct}%` : "Waiting"} • {remaining} remaining
       </div>
     </div>
   );
@@ -2832,18 +2929,18 @@ function ClipboardView({
    entries with a delivered summary, expandable per student, with
    re-send for the failed ones. No em dash in this text. */
 interface DeliveryGroupView {
-  key: string; batchId?: string | null; name: string; path?: string; size: number;
-  total: number; delivered: number; failed: number; sending: number;
+  key: string; batchId?: string | null; fileId?: string | null; name: string; path?: string; size: number;
+  total: number; delivered: number; failed: number; cancelled: number; sending: number;
   at: number; items: Delivery[]; archived?: number;
   sentBytes: number; totalBytes: number;
 }
 function groupDeliveries(deliveries: Delivery[]): DeliveryGroupView[] {
   const map = new Map<string, DeliveryGroupView>();
   for (const d of deliveries) {
-    const key = d.batchId ? d.batchId + "|" + d.name : d.id || d.targetId + "|" + d.name;
+    const key = d.batchId ? d.batchId + "|" + (d.fileId || d.name) : d.id || d.targetId + "|" + d.name;
     let g = map.get(key);
     if (!g) {
-      g = { key, batchId: d.batchId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, sending: 0, at: d.at, items: [], sentBytes: 0, totalBytes: 0 };
+      g = { key, batchId: d.batchId || null, fileId: d.fileId || null, name: d.name, path: d.path, size: d.size, total: 0, delivered: 0, failed: 0, cancelled: 0, sending: 0, at: d.at, items: [], sentBytes: 0, totalBytes: 0 };
       map.set(key, g);
     }
     g.items.push(d);
@@ -2852,6 +2949,7 @@ function groupDeliveries(deliveries: Delivery[]): DeliveryGroupView[] {
     g.sentBytes += d.status === "delivered" ? (d.size || 0) : Math.min(d.sent || 0, d.size || d.sent || 0);
     if (d.status === "delivered") g.delivered++;
     else if (d.status === "failed") g.failed++;
+    else if (d.status === "cancelled") g.cancelled++;
     else g.sending++;
     if (d.size > g.size) g.size = d.size;
     if (d.at > g.at) g.at = d.at;
@@ -2879,6 +2977,7 @@ function mergedDeliveryGroups(nearby: NearbyInfo | null): DeliveryGroupView[] {
     const total = Math.max(sg.total, l?.total || 0);
     const delivered = Math.max(sg.delivered, l?.delivered || 0);
     const failed = Math.max(sg.failed, l?.failed || 0);
+    const cancelled = Math.max(sg.cancelled || 0, l?.cancelled || 0);
     const size = Math.max(sg.size, l?.size || 0);
     const totalBytes = Math.max(sg.totalBytes || 0, l?.totalBytes || 0, size * total);
     // v66: a WS delivery event can be fresher than the last poll,
@@ -2886,10 +2985,10 @@ function mergedDeliveryGroups(nearby: NearbyInfo | null): DeliveryGroupView[] {
     // the percentage never goes backwards.
     const sentBytes = Math.min(Math.max(sg.sentBytes || 0, l?.sentBytes || 0), totalBytes || Number.MAX_SAFE_INTEGER);
     return {
-      key: sg.key, batchId: sg.batchId || null, name: sg.name,
+      key: sg.key, batchId: sg.batchId || null, fileId: sg.fileId || l?.fileId || null, name: sg.name,
       path: sg.path || l?.path, size,
-      total, delivered, failed,
-      sending: Math.max(0, total - delivered - failed),
+      total, delivered, failed, cancelled,
+      sending: Math.max(0, total - delivered - failed - cancelled),
       at: Math.max(sg.at, l?.at || 0), items: l?.items || [], archived: sg.archived || 0,
       sentBytes, totalBytes,
     };
@@ -2928,6 +3027,7 @@ function mergeNearbyMonotonic(prev: NearbyInfo | null, nb: NearbyInfo): NearbyIn
       ...g,
       delivered: Math.max(g.delivered, p.delivered),
       failed: Math.max(g.failed, p.failed),
+      cancelled: Math.max(g.cancelled || 0, p.cancelled || 0),
       sentBytes: Math.max(g.sentBytes || 0, p.sentBytes || 0),
       totalBytes: Math.max(g.totalBytes || 0, p.totalBytes || 0),
       size: Math.max(g.size, p.size),
@@ -2935,15 +3035,25 @@ function mergeNearbyMonotonic(prev: NearbyInfo | null, nb: NearbyInfo): NearbyIn
   });
   return { ...nb, deliveries, deliveryGroups };
 }
-function deliveryPct(g: { sentBytes?: number; totalBytes?: number }) {
-  if (!g.totalBytes || g.totalBytes <= 0) return 0;
+function deliveryPct(g: { sentBytes?: number; totalBytes?: number; delivered?: number; total?: number }) {
+  if (!g.totalBytes || g.totalBytes <= 0) {
+    // v67: a zero size file that arrived is 100%, not stuck at 0.
+    return g.total && g.delivered === g.total ? 100 : 0;
+  }
   return Math.min(100, Math.floor(((g.sentBytes || 0) / g.totalBytes) * 100));
 }
-function deliverySummary(g: { delivered: number; failed: number; sending: number; total: number; sentBytes?: number; totalBytes?: number }) {
+function deliverySummary(g: { delivered: number; failed: number; cancelled?: number; sending: number; total: number; sentBytes?: number; totalBytes?: number }) {
+  // v67: one device gets one clear label, not "0/1 delivered, 1 failed".
+  if (g.total === 1 && !g.sending) {
+    if (g.delivered === 1) return "Delivered";
+    if (g.failed === 1) return g.totalBytes ? `Failed at ${deliveryPct(g)}%` : "Failed";
+    if ((g.cancelled || 0) === 1) return "Cancelled";
+  }
   let t = `${g.delivered}/${g.total} delivered`;
   if (g.failed) t += `, ${g.failed} failed`;
+  if (g.cancelled) t += `, ${g.cancelled} cancelled`;
   if (g.sending) t += `, ${g.sending} sending`;
-  if (g.sending && g.totalBytes) t += `, ${deliveryPct(g)}% sent`;
+  if ((g.sending || g.failed) && g.totalBytes) t += `, ${deliveryPct(g)}% sent`;
   return t;
 }
 /* v66: live send percentage on the main (Home) screen while this
@@ -2951,29 +3061,76 @@ function deliverySummary(g: { delivered: number; failed: number; sending: number
    for the file, plus one percent row per student. Existing card,
    bar and row classes only, so dark and light themes both follow
    the app theme. No em dash in this text. */
-function SendProgressCards({ nearby }: { nearby: NearbyInfo | null }) {
+function SendProgressCards({ nearby, refresh, showToast }: { nearby: NearbyInfo | null; refresh?: () => void; showToast?: (m: string) => void }) {
   const groups = mergedDeliveryGroups(nearby).filter((g) => g.sending > 0);
   if (!groups.length) return null;
+  // v67: combined overall across every file in flight, not only
+  // one percent per file.
+  const overall = groups.reduce(
+    (a, g) => ({
+      sentBytes: a.sentBytes + (g.sentBytes || 0),
+      totalBytes: a.totalBytes + (g.totalBytes || 0),
+      delivered: a.delivered + g.delivered,
+      failed: a.failed + g.failed,
+      cancelled: a.cancelled + (g.cancelled || 0),
+      sending: a.sending + g.sending,
+      total: a.total + g.total,
+    }),
+    { sentBytes: 0, totalBytes: 0, delivered: 0, failed: 0, cancelled: 0, sending: 0, total: 0 },
+  );
+  const overallPct = deliveryPct(overall);
+  const cancelGroup = async (key: string) => {
+    const r = await cancelDelivery({ key });
+    showToast?.(r.ok ? "Send cancelled" : "Could not cancel");
+    refresh?.();
+  };
   return (
     <>
+      <div className="card miniCard" style={{ marginBottom: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div className="caps" style={{ flex: 1 }}>Sending overall</div>
+          <button className="pill" onClick={async () => { const r = await cancelDelivery({ all: true }); showToast?.(r.ok ? "All sends cancelled" : "Could not cancel"); refresh?.(); }}>
+            <Icon name="x" size={13} /> Cancel all
+          </button>
+        </div>
+        <div className="rxbar">
+          <span style={{ width: overallPct + "%" }} />
+        </div>
+        <div className="peerSub" style={{ marginTop: 6 }}>
+          {overall.totalBytes > 0 ? `${overallPct}% sent · ${fmtSize(overall.sentBytes)} of ${fmtSize(overall.totalBytes)} · ` : "Waiting · "}
+          {deliverySummary(overall)}
+        </div>
+      </div>
       {groups.map((g) => {
         const pct = deliveryPct(g);
         const rows = [...g.items].sort((a, b) => a.targetName.localeCompare(b.targetName));
         return (
           <div className="card miniCard" key={g.key} style={{ marginBottom: 14 }}>
-            <div className="caps">Sending to {g.total} device{g.total === 1 ? "" : "s"}</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div className="caps" style={{ flex: 1 }}>Sending to {g.total} device{g.total === 1 ? "" : "s"}</div>
+              <button className="pill" onClick={() => cancelGroup(g.key)}>
+                <Icon name="x" size={13} /> Cancel
+              </button>
+            </div>
             <div className="fn" title={g.name} style={{ marginTop: 6 }}>{g.name}</div>
             <div className="rxbar">
               <span style={{ width: pct + "%" }} />
             </div>
             <div className="peerSub" style={{ marginTop: 6 }}>
-              {pct}% sent · {fmtSize(g.sentBytes)} of {fmtSize(g.totalBytes)} · {deliverySummary(g)}
+              {g.totalBytes > 0 ? `${pct}% sent · ${fmtSize(g.sentBytes)} of ${fmtSize(g.totalBytes)} · ` : "Waiting · "}
+              {deliverySummary(g)}
             </div>
+            {rows.length < g.total && (
+              <div className="peerSub" style={{ marginTop: 6 }}>
+                Showing {rows.length} of {g.total} students. The summary count above is complete.
+              </div>
+            )}
             {rows.length > 0 && (
               <div style={{ marginTop: 8, maxHeight: 260, overflowY: "auto" }}>
                 {rows.map((d, i) => {
                   const size = d.size || g.size;
                   const rowPct = d.status === "delivered" ? 100 : size > 0 ? Math.min(100, Math.floor(((d.sent || 0) / size) * 100)) : 0;
+                  const waiting = d.status === "sending" && !d.started;
                   return (
                     <div key={d.id || i} style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
@@ -2982,9 +3139,14 @@ function SendProgressCards({ nearby }: { nearby: NearbyInfo | null }) {
                           <span style={{ width: rowPct + "%" }} />
                         </div>
                       </div>
-                      <div className="peer" style={{ marginTop: 0, minWidth: 44, textAlign: "right" }}>
-                        {d.status === "failed" ? "Failed" : rowPct + "%"}
+                      <div className="peer" style={{ marginTop: 0, minWidth: 64, textAlign: "right" }}>
+                        {d.status === "failed" ? `Failed ${rowPct}%` : d.status === "cancelled" ? "Cancelled" : waiting ? "Waiting" : rowPct + "%"}
                       </div>
+                      {d.status === "sending" && d.id && (
+                        <button className="pill" onClick={async () => { await cancelDelivery({ id: d.id }); refresh?.(); }}>
+                          Cancel
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -2996,17 +3158,31 @@ function SendProgressCards({ nearby }: { nearby: NearbyInfo | null }) {
     </>
   );
 }
-function DeliveryGroupRows({ group, nearby, refresh, showToast }: {
+function DeliveryGroupRows({ group, nearby, refresh, showToast, targets: peerTargets }: {
   group: DeliveryGroupView; nearby: NearbyInfo | null;
   refresh: () => void; showToast: (m: string) => void;
+  targets?: { id: string; name: string; kind: string; ip: string; port: number }[];
 }) {
+  const [busy, setBusy] = useState<Set<string>>(new Set());
   const resend = async (items: Delivery[]) => {
+    // v67: double-tap guard, and peer targets (not only linked
+    // PCs) can be re-sent to.
+    const guardKey = items.map((d) => d.id || d.targetId).join(",");
+    if (busy.has(guardKey)) return;
     const targets = items
-      .map((d) => nearby?.linked.find((l) => l.id === d.targetId))
+      .map((d) =>
+        nearby?.linked.find((l) => l.id === d.targetId) ||
+        nearby?.nearby.find((l) => l.id === d.targetId) ||
+        peerTargets?.find((t) => t.id === d.targetId && t.kind === "pc"))
       .filter(Boolean) as any[];
     if (!targets.length || !group.path) { showToast("That device is not connected"); refresh(); return; }
-    const r = await sendToPc(targets, [{ name: group.name, path: group.path }]);
-    showToast(r.ok ? "Re-sending…" : r.message || "Could not re-send");
+    setBusy((prev) => new Set(prev).add(guardKey));
+    try {
+      const r = await sendToPc(targets, [{ name: group.name, path: group.path }]);
+      showToast(r.ok ? "Re-sending…" : r.message || "Could not re-send");
+    } finally {
+      setBusy((prev) => { const next = new Set(prev); next.delete(guardKey); return next; });
+    }
     refresh();
   };
   const [fetched, setFetched] = useState<Delivery[]>([]);
@@ -3031,25 +3207,33 @@ function DeliveryGroupRows({ group, nearby, refresh, showToast }: {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="peer" style={{ marginTop: 0 }}>{d.targetName}</div>
             <div className="peerSub">
-              {d.status === "delivered" ? "Received" : d.status === "failed" ? `Failed: ${d.error || ""}` : `Sending ${Math.floor((d.sent / Math.max(1, d.size)) * 100)}%`}
+              {d.status === "delivered" ? "Received"
+                : d.status === "failed" ? `Failed at ${d.size > 0 ? Math.min(100, Math.floor(((d.sent || 0) / d.size) * 100)) : 0}%: ${d.error || ""}`
+                : d.status === "cancelled" ? "Cancelled"
+                : !d.started ? "Waiting"
+                : `Sending ${Math.floor((d.sent / Math.max(1, d.size)) * 100)}%`}
             </div>
           </div>
+          {d.status === "sending" && d.id && (
+            <button className="pill" onClick={async () => { await cancelDelivery({ id: d.id }); refresh(); }}>Cancel</button>
+          )}
           {d.status === "failed" && d.path && (
-            <button className="pill accent" onClick={() => resend([d])}>Re-send</button>
+            <button className="pill accent" disabled={busy.has(d.id || d.targetId)} onClick={() => resend([d])}>Re-send</button>
           )}
         </div>
       ))}
       {failedItems.length > 1 && (
-        <button className="pill accent" style={{ marginTop: 8 }} onClick={() => resend(failedItems)}>
+        <button className="pill accent" style={{ marginTop: 8 }} disabled={busy.size > 0} onClick={() => resend(failedItems)}>
           Re-send failed ({failedItems.length})
         </button>
       )}
     </div>
   );
 }
-function DeliveryGroups({ nearby, refresh, showToast, limit = 20 }: {
+function DeliveryGroups({ nearby, refresh, showToast, limit = 20, targets }: {
   nearby: NearbyInfo | null; refresh: () => void;
   showToast: (m: string) => void; limit?: number;
+  targets?: { id: string; name: string; kind: string; ip: string; port: number }[];
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   if (!nearby) return null;
@@ -3073,7 +3257,7 @@ function DeliveryGroups({ nearby, refresh, showToast, limit = 20 }: {
               <div className="peerSub">{deliverySummary(g)} · {open.has(g.key) ? "Hide students" : "Show students"}</div>
             </div>
           </div>
-          {open.has(g.key) && <DeliveryGroupRows group={g} nearby={nearby} refresh={refresh} showToast={showToast} />}
+          {open.has(g.key) && <DeliveryGroupRows group={g} nearby={nearby} refresh={refresh} showToast={showToast} targets={targets} />}
         </div>
       ))}
     </div>
@@ -3081,7 +3265,7 @@ function DeliveryGroups({ nearby, refresh, showToast, limit = 20 }: {
 }
 
 /* ================= HISTORY ================= */
-function HistoryView({ history, info, showToast, nearby, refresh }: { history: HistItem[]; info: Info | null; showToast: (m: string) => void; nearby: NearbyInfo | null; refresh: () => void }) {
+function HistoryView({ history, info, showToast, nearby, refresh, targets }: { history: HistItem[]; info: Info | null; showToast: (m: string) => void; nearby: NearbyInfo | null; refresh: () => void; targets?: { id: string; name: string; kind: string; ip: string; port: number }[] }) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const groups = mergedDeliveryGroups(nearby);
@@ -3131,7 +3315,7 @@ function HistoryView({ history, info, showToast, nearby, refresh }: { history: H
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="fn" title={h.name}>{h.name}</div>
               <div className="fm">
-                {h.dir === "sent" ? "Sent" : "Received"}
+                {h.dir === "sent" ? (grouped && (group?.failed ?? h.failed ?? 0) >= (h.total || 0) && !(group?.delivered ?? h.delivered) ? "Failed" : grouped && (group?.cancelled ?? h.cancelled ?? 0) >= (h.total || 0) ? "Cancelled" : "Sent") : "Received"}
                 {h.size ? ` • ${fmtSize(h.size)}` : ""} • {new Date(h.time).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
                 {h.verified ? (
                   <>
@@ -3141,7 +3325,7 @@ function HistoryView({ history, info, showToast, nearby, refresh }: { history: H
                 {grouped && (
                   <>
                     <br />
-                    {deliverySummary(group || { delivered: h.delivered || 0, failed: h.failed || 0, sending: Math.max(0, (h.total || 0) - (h.delivered || 0) - (h.failed || 0)), total: h.total || 0 })}
+                    {deliverySummary(group || { delivered: h.delivered || 0, failed: h.failed || 0, cancelled: h.cancelled || 0, sending: Math.max(0, (h.total || 0) - (h.delivered || 0) - (h.failed || 0) - (h.cancelled || 0)), total: h.total || 0 })}
                   </>
                 )}
                 <br />
@@ -3170,7 +3354,7 @@ function HistoryView({ history, info, showToast, nearby, refresh }: { history: H
             </button>
           </div>
           {open && group && (
-            <DeliveryGroupRows group={group} nearby={nearby} refresh={refresh} showToast={showToast} />
+            <DeliveryGroupRows group={group} nearby={nearby} refresh={refresh} showToast={showToast} targets={targets} />
           )}
           </div>
           );
@@ -3190,6 +3374,7 @@ function DevicesView({
   refresh,
   showToast,
   nearby,
+  targets,
 }: {
   info: Info | null;
   peers: Peer[];
@@ -3199,6 +3384,7 @@ function DevicesView({
   refresh: () => void;
   showToast: (m: string) => void;
   nearby: NearbyInfo | null;
+  targets?: { id: string; name: string; kind: string; ip: string; port: number }[];
 }) {
   const [codeInput, setCodeInput] = useState("");
   const [ipInput, setIpInput] = useState("");
@@ -3307,19 +3493,19 @@ function DevicesView({
               Students join this PC with the code above. Send files to all connected devices at once from Home.
             </div>
             <div className="seg" style={{ marginTop: 10 }}>
-              <button className={nearby.classroom ? "on" : ""} onClick={async () => { await setClassroom(true, nearby.receiveOnly); showToast("Classroom mode on"); refresh(); }}>On</button>
-              <button className={!nearby.classroom ? "on" : ""} onClick={async () => { await setClassroom(false, nearby.receiveOnly); showToast("Classroom mode off"); refresh(); }}>Off</button>
+              <button className={nearby.classroom ? "on" : ""} onClick={async () => { const r = await setClassroom(true, nearby.receiveOnly); showToast(r.ok ? "Classroom mode on" : "Could not change classroom mode"); refresh(); }}>On</button>
+              <button className={!nearby.classroom ? "on" : ""} onClick={async () => { const r = await setClassroom(false, nearby.receiveOnly); showToast(r.ok ? "Classroom mode off" : "Could not change classroom mode"); refresh(); }}>Off</button>
             </div>
             {nearby.classroom && (
               <>
                 <div className="peerSub" style={{ marginTop: 12 }}>Students receive only (they cannot send to this PC; clipboard off in class). Their own phone still works with their own PC.</div>
                 <div className="seg" style={{ marginTop: 8 }}>
-                  <button className={nearby.receiveOnly ? "on" : ""} onClick={async () => { await setClassroom(true, true); refresh(); }}>Receive only</button>
-                  <button className={!nearby.receiveOnly ? "on" : ""} onClick={async () => { await setClassroom(true, false); refresh(); }}>Two-way</button>
+                  <button className={nearby.receiveOnly ? "on" : ""} onClick={async () => { const r = await setClassroom(true, true); if (!r.ok) showToast("Could not change that setting"); refresh(); }}>Receive only</button>
+                  <button className={!nearby.receiveOnly ? "on" : ""} onClick={async () => { const r = await setClassroom(true, false); if (!r.ok) showToast("Could not change that setting"); refresh(); }}>Two-way</button>
                 </div>
               </>
             )}
-            <DeliveryGroups nearby={nearby} refresh={refresh} showToast={showToast} />
+            <DeliveryGroups nearby={nearby} refresh={refresh} showToast={showToast} targets={targets} />
           </div>
         </>
       )}
@@ -3709,7 +3895,7 @@ function SettingsView({
       </div>
       <div className="card setGroup">
         <h3>Clipboard to all devices</h3>
-        <div className="d">When on, text copied on a phone is also set on every other connected phone, and PC copy goes to all phones. Clipboard text is not sent between PCs. When off, a phone&apos;s copy is not pushed to other phones · only the paired PC and phone sync, as before.</div>
+        <div className="d">When on, text copied on this PC also goes to linked student PCs in their Clipboard view, and a phone copy is set on every other connected phone. Receive-only students can read it but cannot send. When off, only the paired PC and phone sync, as before.</div>
         <div className="seg">
           <button className={clipAll ? "on" : ""} onClick={() => onClipAllToggle(true)}>
             <Icon name="clipboard" size={15} /> All devices
@@ -3754,7 +3940,7 @@ function SettingsView({
       <div className="card setGroup">
         <h3>About</h3>
         <div className="d" style={{ marginBottom: 0 }}>
-          OurDrop v66 · React, Electron, Capacitor and Node.js. Resumable transfers with
+          OurDrop v67 · React, Electron, Capacitor and Node.js. Resumable transfers with
           SHA-256 verification, live WebSocket status and mDNS discovery. Files move only
           inside your own Wi-Fi network; received files are never opened automatically.
         </div>

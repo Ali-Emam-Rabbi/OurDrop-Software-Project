@@ -2,7 +2,7 @@
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0b2537,50:0e7490,100:22d3ee&height=200&section=header&text=OURDROP&fontSize=72&fontColor=ffffff&animation=fadeIn&fontAlignY=36&desc=Share%20Freely%20%C2%B7%20Connect%20Seamlessly&descSize=19&descAlignY=58" width="100%"/>
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=21&duration=2800&pause=900&color=22D3EE&center=true&vCenter=true&width=700&lines=PC+%E2%87%84+Mobile+%E2%80%94+over+your+own+Wi-Fi;PC+%E2%87%84+PC+%E2%80%94+multi-device+sharing;No+internet+%C2%B7+No+login+%C2%B7+No+cables;Drag+%26+drop+%E2%80%94+in+both+directions;Pause+%26+resume+%E2%80%94+with+SHA-256+verify" alt="Typing SVG" />
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=21&duration=2800&pause=900&color=22D3EE&center=true&vCenter=true&width=700&lines=PC+%E2%87%84+Mobile+%C2%B7+over+your+own+Wi-Fi;PC+%E2%87%84+PC+%C2%B7+multi-device+sharing;No+internet+%C2%B7+No+login+%C2%B7+No+cables;Drag+%26+drop+%C2%B7+in+both+directions;Pause+%26+resume+%C2%B7+with+SHA-256+verify" alt="Typing SVG" />
 
 <br/>
 
@@ -156,11 +156,12 @@ PC on a cable and phone on Wi-Fi? The address and connection state still show up
 </tr>
 </table>
 
-## ✨ New in v66
+## ✨ New in v67
 
-- **Send percentage on the main PC**: sending to student PCs now shows a live progress card on Home with the overall percent, how many MB have gone, and each student percent.
-- **Teacher clipboard reaches the class**: text the teacher copies now goes to the linked student PCs too, in their Clipboard view, ready with the Copy button. Receive-only students still cannot send, and copies made while sync was off are never sent later. Only copies after sync is turned on go out.
-- **Latest version download**: the website download buttons always give the latest release, with no version number to update.
+- **Cancel that really cancels**: a send to student PCs can now be cancelled for one student, one file, or everyone at once. The phone send queue and the Receive list got the same honest Cancel and Cancel all.
+- **Right percent, right file**: two files with the same name in one send no longer mix into one progress group, failed and zero size files show a true percent, and a big class send says exactly how many rows are showing.
+- **Clipboard that keeps its word**: deleting or clearing clipboard history now reaches the student PCs too, a student who joins late cannot read copies from before they joined, and a missed copy is retried instead of lost.
+- **Small things, fixed properly**: long Bangla file names and names with a percent sign save safely, settings survive a corrupt file, history counts reload from the server, and every version number in the app now says v67.
 
 ## ✨ New in v65
 
@@ -213,10 +214,10 @@ Want a quick look first? Visit the [OurDrop website](https://aliemamrabbi-ourdro
 
 | Version | Status | Details |
 |---|---|---|
-| 📱 **Android** | ✅ **v66** (66.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
-| 🖥️ **PC** | ✅ **v66.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
+| 📱 **Android** | ✅ **v67** (67.0) | Native app + bundled web UI. Full source in [`ourdrop/android/`](ourdrop/android/) |
+| 🖥️ **PC** | ✅ **v67.0.0** | Electron app, NSIS Setup + Linux .deb. Full source in [`ourdrop-app/`](ourdrop-app/) |
 
-OurDrop started as a small Python prototype (v1), got a full React, Electron and native Android rewrite at v9, and has been tested on real devices at every step since. This is v66.
+OurDrop started as a small Python prototype (v1), got a full React, Electron and native Android rewrite at v9, and has been tested on real devices at every step since. This is v67.
 
 ## 🗂 What's inside
 

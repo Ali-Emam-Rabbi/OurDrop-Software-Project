@@ -1,6 +1,6 @@
 import fs from "node:fs"; import { check } from "./helpers.mjs";
-const app=fs.readFileSync("OurDrop-Software-Project-65/ourdrop-app/src/App.tsx","utf8");
-const css=fs.readFileSync("OurDrop-Software-Project-65/ourdrop-app/src/styles.css","utf8");
+const app=fs.readFileSync("OurDrop-Software-Project-67/ourdrop-app/src/App.tsx","utf8");
+const css=fs.readFileSync("OurDrop-Software-Project-67/ourdrop-app/src/styles.css","utf8");
 check("S3 collapsed shows first 6", app.includes("sendTargets.slice(0, 6)"));
 check("S3 See more (N more)", app.includes("See more ({sendTargets.length - 6} more)"));
 check("S3 expanded search box", app.includes('placeholder="Search devices"') && app.includes("picker.query"));

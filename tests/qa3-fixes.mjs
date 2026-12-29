@@ -1,7 +1,7 @@
 // QA-round-3 tests: round-2 fixes re-probed from new angles + fixes.
 import fs from "node:fs"; import path from "node:path"; import http from "node:http";
 import { startInstance, client, check, linkAttempt } from "./helpers.mjs";
-import { rankInterfaces, decodeDeviceName, pakeStart } from "../OurDrop-Software-Project-65/ourdrop-app/server/server.mjs";
+import { rankInterfaces, decodeDeviceName, pakeStart } from "../OurDrop-Software-Project-67/ourdrop-app/server/server.mjs";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const raw = (srcIp, port, p, { method = "GET", headers = {}, body = null } = {}) => new Promise((res, rej) => {
   const rq = http.request({ hostname: "127.0.0.1", port, path: p, method, localAddress: srcIp, headers }, (rs) => {

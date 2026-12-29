@@ -47,8 +47,8 @@ sed "s|<manifest |<manifest package=\"$PKG\" |" \
     --java "$OUT/gen" \
     --min-sdk-version 24 \
     --target-sdk-version 34 \
-    --version-code 65 \
-    --version-name "65.0" \
+    --version-code 67 \
+    --version-name "67.0" \
     "$OUT/compiled.zip"
 
 echo "== 3/6 javac"

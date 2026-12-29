@@ -1,6 +1,6 @@
 // QA-round regression tests (v64 fixes 1-30, server-testable parts).
 import fs from "node:fs"; import path from "node:path"; import http from "node:http"; import { startInstance, client, check, sha, linkAttempt } from "./helpers.mjs";
-import { rankInterfaces } from "../OurDrop-Software-Project-65/ourdrop-app/server/server.mjs";
+import { rankInterfaces } from "../OurDrop-Software-Project-67/ourdrop-app/server/server.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rawGet = (srcIp, port, p, headers = {}) => new Promise((res, rej) => {
@@ -183,7 +183,7 @@ near = await tLocal.get(teacher.url, "/api/nearby");
 check("QA11 approval promotes pending link", near.json.linked.some((d) => d.id === "studentPc1"), JSON.stringify(near.json.linked));
 
 // QA10 code not broadcast: nearby payload + announce/mDNS source carry no code
-const serverSrc = fs.readFileSync(new URL("../OurDrop-Software-Project-65/ourdrop-app/server/server.mjs", import.meta.url), "utf8");
+const serverSrc = fs.readFileSync(new URL("../OurDrop-Software-Project-67/ourdrop-app/server/server.mjs", import.meta.url), "utf8");
 const announceFn = serverSrc.slice(serverSrc.indexOf("function announceMsg()"), serverSrc.indexOf("function broadcastUdp"));
 const mdnsFn = serverSrc.slice(serverSrc.indexOf("function mdnsTxt()"), serverSrc.indexOf("function republishMdns"));
 check("QA10 announce message has no code", !announceFn.includes("code"));
@@ -244,11 +244,11 @@ check("QA18 stale linked PC expires from nearby/picker list", expired);
 await teacher.close(); await other.close();
 
 // QA21/22/29 UI source-level checks (picker logic is inline React)
-const appSrc = fs.readFileSync(new URL("../OurDrop-Software-Project-65/ourdrop-app/src/App.tsx", import.meta.url), "utf8");
-const css = fs.readFileSync(new URL("../OurDrop-Software-Project-65/ourdrop-app/src/styles.css", import.meta.url), "utf8");
+const appSrc = fs.readFileSync(new URL("../OurDrop-Software-Project-67/ourdrop-app/src/App.tsx", import.meta.url), "utf8");
+const css = fs.readFileSync(new URL("../OurDrop-Software-Project-67/ourdrop-app/src/styles.css", import.meta.url), "utf8");
 check("QA21 picker intersects selection with current targets", appSrc.includes("sendTargets.some((t) => picker.selected.has(t.id))") && appSrc.includes('showToast("Select a device first")'));
 check("QA22 modal scroll rule present", /\.modalCard \{[^}]*max-height: 90dvh; overflow: auto;/.test(css));
-check("QA29 v65 Select all + default include receive-only", appSrc.includes(">Select all</button>") && !appSrc.includes("filter((t) => !t.receiveOnly)") && appSrc.includes("new Set(sendTargets.map((t) => t.id))"));
+check("QA29 v65 Select all + default include receive-only", appSrc.includes(">Select all</button>") && !appSrc.includes("filter((t) => !t.receiveOnly)") && appSrc.includes("sendTargets.slice(0, 50)"));
 check("QA10 no one-click connect with discovered code in UI", !appSrc.includes("d.code"));
 
 process.exit(process.exitCode || 0);

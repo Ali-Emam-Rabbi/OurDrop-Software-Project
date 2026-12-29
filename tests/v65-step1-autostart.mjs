@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { check } from "./helpers.mjs";
-const R="OurDrop-Software-Project-65/ourdrop-app/";
+const R="OurDrop-Software-Project-67/ourdrop-app/";
 const main=fs.readFileSync(R+"electron/main.mjs","utf8");
 const app=fs.readFileSync(R+"src/App.tsx","utf8");
 const types=fs.readFileSync(R+"src/types.d.ts","utf8");

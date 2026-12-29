@@ -5,7 +5,7 @@ let n=0;
 // the Electron UI (which holds the token via preload).
 export const localTokens = new Map();
 export async function startInstance(port, opts={}) {
-  const { startServer } = await import("../OurDrop-Software-Project-65/ourdrop-app/server/server.mjs");
+  const { startServer } = await import("../OurDrop-Software-Project-67/ourdrop-app/server/server.mjs");
   const base = fs.mkdtempSync(path.join(os.tmpdir(), `od64-${port}-`));
   const events=[];
   const r = await startServer({ baseDir: base, dataDir: path.join(base,"data"), port, advertise:false, onEvent:e=>events.push(e), ...opts });
@@ -48,7 +48,7 @@ export function client(srcIp, id, name, kind="phone") {
 export function check(name, cond, extra=""){ console.log((cond?"PASS":"FAIL")+" "+name+(extra?" — "+extra:"")); if(!cond) process.exitCode=1; return cond; }
 // QA2-2: link via SPAKE2 proof (no clear code on the wire).
 export async function linkAttempt(cl, base, { id, name, port, code, classroom = false, receiveOnly = false }) {
-  const { pakeStart } = await import("../OurDrop-Software-Project-65/ourdrop-app/server/server.mjs");
+  const { pakeStart } = await import("../OurDrop-Software-Project-67/ourdrop-app/server/server.mjs");
   const attempt = pakeStart(code, id);
   const ch = await cl.post(base, "/api/link-challenge", { id, name, port, X: attempt.X, classroom, receiveOnly });
   if (ch.status !== 200) return ch;

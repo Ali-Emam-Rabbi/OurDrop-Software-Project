@@ -198,7 +198,25 @@ function onServerEvent(evt) {
 // clipboard) — the only writer is the renderer's Copy button,
 // through od:copyText below, which also marks the text as seen so
 // this watcher never echoes an item back.
-const clipPeers = new Set();
+// v67: peer presence tracked per source. A student PC is both a
+// peer and a linked PC; its peer record expiring used to close
+// the watcher gate while the link was still alive (and the other
+// way round), so teacher copies silently stopped going out.
+const clipPeerSources = new Map(); // id/key -> Set<"peer"|"linked">
+const clipPeers = { get size() { return clipPeerSources.size; } };
+function clipPeerAdd(id, source) {
+  if (!id) return;
+  let set = clipPeerSources.get(id);
+  if (!set) { set = new Set(); clipPeerSources.set(id, set); }
+  set.add(source);
+}
+function clipPeerRemove(id, source) {
+  if (!id) return;
+  const set = clipPeerSources.get(id);
+  if (!set) return;
+  set.delete(source);
+  if (!set.size) clipPeerSources.delete(id);
+}
 let localToken = ""; // SEC: per-boot local-control token from server
 let clipLastSeen = null;
 let clipSyncWasOn = false; // v66: off-to-on transition baselines, old copies never relay
@@ -208,16 +226,17 @@ function clipPeerTrack(evt) {
   if (!key) return;
   // v66: linked student PCs count too, not only phones, so a
   // teacher copy is posted even with no phone connected.
-  if (evt.type === "peer-joined" || evt.type === "peer-active" || evt.type === "linked") clipPeers.add(evt.id || key);
+  if (evt.type === "peer-joined" || evt.type === "peer-active") clipPeerAdd(evt.id || key, "peer");
+  else if (evt.type === "linked") clipPeerAdd(evt.id || key, "linked");
   // QA v66: a linked PC that goes stale leaves the gate too, so
   // copies made after every student left are only remembered,
   // never stored and read later by the next student to link.
   else if (evt.type === "linked-stale") {
-    if (evt.id) clipPeers.delete(evt.id);
+    if (evt.id) clipPeerRemove(evt.id, "linked");
   } else if (evt.type === "peer-left" || evt.type === "peer-unresponsive") {
-    clipPeers.delete(key);
-    if (evt.id) clipPeers.delete(evt.id);
-    if (Array.isArray(evt.ids)) for (const id of evt.ids) clipPeers.delete(id);
+    clipPeerRemove(key, "peer");
+    if (evt.id) clipPeerRemove(evt.id, "peer");
+    if (Array.isArray(evt.ids)) for (const id of evt.ids) clipPeerRemove(id, "peer");
   }
 }
 // v64 identity, matching the server's ownHeaders(): the stable
@@ -284,15 +303,20 @@ async function clipTick() {
       return;
     }
     if (text === clipLastSeen) return;
-    clipLastSeen = text;
-    if (!text.trim()) return; // non-text or whitespace-only copy
-    if (Buffer.byteLength(text, "utf8") > 100 * 1024) return; // ~100 KB cap, same as the server
-    fetch(`http://127.0.0.1:${serverPort}/api/clipboard`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...clipOwnHeaders() },
-      body: JSON.stringify({ text, origin: "pc" }),
-      signal: AbortSignal.timeout(3000),
-    }).catch(() => {});
+    if (!text.trim()) { clipLastSeen = text; return; } // non-text or whitespace-only copy
+    if (Buffer.byteLength(text, "utf8") > 100 * 1024) { clipLastSeen = text; return; } // ~100 KB cap, same as the server
+    // v67: mark seen only after the server accepts. A failed post
+    // (server busy, brief stall) retries on the next tick instead
+    // of the copy being silently lost; a newer copy supersedes it.
+    try {
+      const r = await fetch(`http://127.0.0.1:${serverPort}/api/clipboard`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...clipOwnHeaders() },
+        body: JSON.stringify({ text, origin: "pc" }),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (r.ok || r.status === 403) clipLastSeen = text;
+    } catch {}
   } catch {
     // Swallowed by design: a clipboard watcher must never crash or
     // dialog the app, whatever the OS clipboard/settings/fetch do.
@@ -610,10 +634,10 @@ ipcMain.handle("od:setAppSetting", (_e, key, value) => {
 // install, offer it once per day per version. Silent on ANY failure
 // (offline, timeout, bad JSON). OURDROP_UPDATE_URL overrides the
 // source for testing.
-// v66: public version 66.0.0; updates compare the build number
-// (mine=66), so this build prompts only when version.json names a
+// v67: public version 67.0.0; updates compare the build number
+// (mine=67), so this build prompts only when version.json names a
 // newer latest.
-const OURDROP_BUILD = 66;
+const OURDROP_BUILD = 67;
 async function checkForUpdatePc(manual = false) {
   // Manual checks (the Settings button) report their outcome back to
   // the renderer; the automatic check stays silent exactly as before.
@@ -644,7 +668,7 @@ async function checkForUpdatePc(manual = false) {
     win.webContents.send("od:updateAvailable", {
       name: j.name || `v${latest}`,
       notes: typeof j.notes === "string" ? j.notes : "",
-      current: "v66",
+      current: "v67",
     });
     report("available");
   } catch {

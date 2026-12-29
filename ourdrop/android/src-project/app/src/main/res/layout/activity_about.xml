@@ -154,7 +154,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
             android:layout_marginTop="26dp"
-            android:text="OurDrop v65"
+            android:text="OurDrop v67"
             android:textColor="#5B6B87"
             android:textSize="12sp" />
     </LinearLayout>

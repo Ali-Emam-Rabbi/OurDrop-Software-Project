@@ -7,5 +7,5 @@ check("HUNT null/invalid targets rejected cleanly, no crash", r.status===400, r.
 r=await c.post(t.url,"/api/send-to-pc",{targets:[null,{id:"dead1",name:"Dead",ip:"127.0.0.1",port:19996}],items:[{name:"a.bin",path:src}]});
 check("HUNT mixed null+valid starts valid only", r.status===200 && r.json.started===1, JSON.stringify(r.json));
 const info=await c.get(t.url,"/api/info");
-check("HUNT server responsive after invalid targets", info.status===200 && info.json.version===65);
+check("HUNT server responsive after invalid targets", info.status===200 && info.json.version===67);
 await t.close(); process.exit(process.exitCode||0);
